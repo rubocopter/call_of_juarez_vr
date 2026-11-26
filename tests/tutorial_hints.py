@@ -62,6 +62,8 @@ class NativeOriginalTests(unittest.TestCase):
         if not code.exists(): raise unittest.SkipTest('original archives unavailable')
         if hashlib.sha256(code.read_bytes()).hexdigest() != hints.CODE_SHA256:
             raise AssertionError('present archive is not exact original code.pak')
+        if not (game/'DataEn.pak').is_file():
+            raise unittest.SkipTest('exact DataEn.pak is absent from the isolated fixture')
         with zipfile.ZipFile(code) as z:
             cls.original_classes = {n:z.read(n) for n in z.namelist() if n.endswith('.class')}
             cls.base, cls.menu = z.read('HintBase.class'), z.read('MenuHint.class')

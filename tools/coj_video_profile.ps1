@@ -119,24 +119,25 @@ function Apply-CoJVrVideoProfile {
     $PendingPath = $BackupPath + '.pending'
     $JournalPublished = $false
     try {
-        # Publish intent first. A crash cannot leave an unlabelled original.
-        Write-CoJVrVideoRecoveryJournal $StatePath $State -Create
-        $JournalPublished = $true
-        $Pending = [IO.File]::Open($PendingPath, 'CreateNew', 'Write', 'None')
-        try {
-            $Pending.Write($OriginalBytes, 0, $OriginalBytes.Length)
-            $Pending.Flush($true)
-        } finally { $Pending.Dispose() }
-        [IO.File]::Move($PendingPath, $BackupPath)
-        if ((Get-FileHash -LiteralPath $BackupPath -Algorithm SHA256 -ErrorAction Stop).Hash -ne $OriginalHash) {
-            throw 'The published video backup does not match the recorded original settings.'
-        }
         $Access = if ($Updated -eq $Text) { 'Read' } else { 'ReadWrite' }
         $Share = if ($Access -eq 'Read') { 'Read' } else { 'None' }
         $Destination = [IO.File]::Open($VideoPath, 'Open', $Access, $Share)
         try {
             if ((Get-CoJVrVideoStreamHash $Destination) -ne $OriginalHash) {
-                throw 'Video.scr changed since the backup was captured; recovery evidence retained.'
+                throw 'Video.scr changed before video profile publication. Retry with the current settings.'
+            }
+            # Hold the verified destination through both journal phases. A
+            # concurrent edit cannot strand a pending backup during apply.
+            Write-CoJVrVideoRecoveryJournal $StatePath $State -Create
+            $JournalPublished = $true
+            $Pending = [IO.File]::Open($PendingPath, 'CreateNew', 'Write', 'None')
+            try {
+                $Pending.Write($OriginalBytes, 0, $OriginalBytes.Length)
+                $Pending.Flush($true)
+            } finally { $Pending.Dispose() }
+            [IO.File]::Move($PendingPath, $BackupPath)
+            if ((Get-FileHash -LiteralPath $BackupPath -Algorithm SHA256 -ErrorAction Stop).Hash -ne $OriginalHash) {
+                throw 'The published video backup does not match the recorded original settings.'
             }
             $State.backupPending = $false
             Write-CoJVrVideoRecoveryJournal $StatePath $State

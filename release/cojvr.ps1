@@ -98,6 +98,7 @@ function Get-PublicVideoRecoveryPath([string]$Game, [object]$State, [string]$Leg
     foreach ($Layer in @('public','session')) {
         $Journal = Join-Path $Game ('.cojvr-' + $Layer + '-video.json')
         if (-not (Test-Path -LiteralPath $Journal -PathType Leaf)) { continue }
+        if ($null -eq $State) { throw 'A video recovery journal has no matching installation record; preserve all backups.' }
         $Profile = Get-Content -LiteralPath $Journal -Encoding UTF8 -Raw | ConvertFrom-Json
         $ProfilePath = [IO.Path]::GetFullPath([string]$Profile.videoPath)
         if (($Video -and [IO.Path]::GetFullPath($Video) -ne $ProfilePath) -or
@@ -398,13 +399,16 @@ function Show-PublicManualReloadSelector([string]$Game) {
     [void](Read-CojvrRelease $PSScriptRoot)
     Assert-GameClosed
     $State = Assert-CojvrPublicOwnership $Game
-    $Retry = if ($null -eq $State) { Read-PublicReloadRetry $Game }
+    $Retry = Read-PublicReloadRetry $Game
     $Current = if ($null -ne $State) {
         if ($State.manualReload) { 'On' } else { 'Off' }
     } elseif ($null -ne $Retry) {
         if ($Retry.manualReload) { 'On (saved for retry)' } else { 'Off (saved for retry)' }
     } else { 'On (new installation default)' }
     Write-Host "`nManual reload: $Current"
+    if ($null -ne $State -and $null -ne $Retry -and $Retry.manualReload -ne $State.manualReload) {
+        Write-Host "Saved for retry: $(if ($Retry.manualReload) { 'On' } else { 'Off' })."
+    }
     Write-Host '1 On - motion-controller reload | 2 Off - conventional reload | 0 Cancel'
     Write-Host 'Applies through Install/update with the game closed. Tracked head/body, independent hands and physical melee remain enabled.'
     $Choice = Read-Host 'Manual reload'
@@ -601,9 +605,9 @@ function Invoke-PublicAction([string]$RequestedAction, [string]$Game, [bool]$Rel
         }
         $Retry = Read-PublicReloadRetry $Game
         if (-not $ReloadSpecified) {
-            $Reload = if ($null -ne $State -and ($State.phase -eq 'installed' -or $null -eq $Retry)) {
-                [bool]$State.manualReload
-            } elseif ($null -ne $Retry) { $Retry.manualReload } else { $true }
+            $Reload = if ($null -ne $Retry) { $Retry.manualReload }
+            elseif ($null -ne $State) { [bool]$State.manualReload }
+            else { $true }
         }
         if ($null -eq $State) {
             $ExactBuild = Assert-CojvrPublicGame $Game
@@ -632,11 +636,11 @@ function Invoke-PublicAction([string]$RequestedAction, [string]$Game, [bool]$Rel
         if (Test-Path -LiteralPath (Join-Path $Game 'd3d9.dll')) { throw 'Another d3d9.dll mod is installed. Remove it with its own installer first.' }
         $Build = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'payload/d3d9_native_stereo.build-manifest.json') -Raw | ConvertFrom-Json
         $OriginalVideoHash = (Get-FileHash -LiteralPath $VideoPath -Algorithm SHA256).Hash
-        Set-PublicVideoOwner $VideoPath $Game $OriginalVideoHash
         $InstallId = [guid]::NewGuid().ToString('N')
         $State = [ordered]@{ schemaVersion=1;manifestType='cojvr-public-install';installId=$InstallId;runId=('public-' + $InstallId);version=$Manifest.version;sourceCommit=$Manifest.sourceCommit;buildManifestId=$Build.manifestId;phase='installing';manualReload=$Reload;videoPath=$VideoPath }
         Write-CojvrPublicJson (Join-Path $Game '.cojvr-public-install.json') $State
         try {
+            Set-PublicVideoOwner $VideoPath $Game $OriginalVideoHash
             & (Join-Path $PSScriptRoot 'tools/stage_d3d9_proxy.ps1') -GameDirectory $Game `
                 -ProxyPath (Join-Path $PSScriptRoot 'payload/d3d9_native_stereo.dll') `
                 -BuildManifestPath (Join-Path $PSScriptRoot 'payload/d3d9_native_stereo.build-manifest.json') `

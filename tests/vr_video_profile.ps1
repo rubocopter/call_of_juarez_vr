@@ -151,17 +151,13 @@ try {
     try {
         function Write-CoJVrVideoRecoveryJournal {
             param([string]$StatePath, [object]$State, [switch]$Create)
-            if ($State -is [Collections.IDictionary]) {
-                & $RealJournalWriter @PSBoundParameters
-                return
-            }
             $script:WriterProbeCount++
             Assert-Rejected {
                 $Writer = [IO.File]::Open($State.videoPath, 'Open', 'Write', 'ReadWrite')
                 $Writer.Dispose()
-            } 'Concurrent writer acquired Video.scr during recovery.'
-            Assert-Rejected { [IO.File]::Delete($State.videoPath) } 'Concurrent delete removed Video.scr during recovery.'
-            & $RealJournalWriter -StatePath $StatePath -State $State
+            } 'Concurrent writer acquired Video.scr during journal publication.'
+            Assert-Rejected { [IO.File]::Delete($State.videoPath) } 'Concurrent delete removed Video.scr during journal publication.'
+            & $RealJournalWriter @PSBoundParameters
         }
         foreach ($Case in @('applied', 'foreign', 'original', 'missing')) {
             $OriginalHash = New-Fixture "exclusive-$Case" $Original $true
