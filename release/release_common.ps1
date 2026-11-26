@@ -176,7 +176,7 @@ function Assert-CojvrPublicOwnership([string]$GameDirectory) {
     $Path = Join-Path $GameDirectory '.cojvr-public-install.json'
     if (Test-Path -LiteralPath $Path) {
         Assert-CojvrNoReparse $Path
-        $State = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+        $State = Get-Content -LiteralPath $Path -Encoding UTF8 -Raw | ConvertFrom-Json
         if ($State.schemaVersion -ne 1 -or $State.manifestType -ne 'cojvr-public-install' -or
             $State.installId -notmatch '^[a-f0-9]{32}$' -or $State.buildManifestId -notmatch '^[A-Fa-f0-9]{64}$' -or
             $State.sourceCommit -notmatch '^[A-Fa-f0-9]{40}$' -or $State.phase -notin @('installing','installed') -or
@@ -312,47 +312,161 @@ function Resolve-CojvrPublicGame([string]$GameDirectory,[string[]]$SteamRoots = 
     if ($Candidates.Count -gt 1) { throw 'Multiple Call of Juarez installs found. Select the intended folder explicitly.' }
     throw 'Call of Juarez (2006) was not found in Steam or GOG installations. Select the folder containing CoJ.exe.'
 }
-function New-CojvrPublicReport {
-    param([string]$GameDirectory, [string]$OutputDirectory, [string]$Version)
-    New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
-    $Name = 'cojvr-report-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ') + '-' + [guid]::NewGuid().ToString('N').Substring(0,8)
-    $Folder = Join-Path $OutputDirectory $Name
-    New-Item -ItemType Directory -Path $Folder | Out-Null
-    $Names = @('cojvr.log','callstack.txt','.cojvr-public-install.json','.cojvr-run.json','.cojvr-d3d9-stage.json','cojvr-native-stereo-summary.json')
-    $Run = $null
-    try { $Run = Get-Content -LiteralPath (Join-Path $GameDirectory '.cojvr-run.json') -Raw | ConvertFrom-Json } catch { }
-    if ($null -ne $Run -and $Run.runId -and $Run.buildManifestId) {
-        foreach ($Fault in @(Get-ChildItem -LiteralPath $GameDirectory -Filter 'cojvr-render-fault-*.txt' -File | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 4)) {
-            if ($Fault.Name -cnotmatch '^cojvr-render-fault-[0-9]+\.txt$' -or $Fault.Length -gt 16384) { continue }
-            Assert-CojvrNoReparse $Fault.FullName
-            $Text = [IO.File]::ReadAllText($Fault.FullName)
-            if ($Text -cmatch ('(?m)^run_id=' + [regex]::Escape([string]$Run.runId) + '\r?$') -and
-                $Text -cmatch ('(?m)^build_manifest_id=' + [regex]::Escape([string]$Run.buildManifestId) + '\r?$')) { $Names += $Fault.Name }
-        }
-    }
-    foreach ($Name in $Names) {
-        $Path = Join-Path $GameDirectory $Name
-        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { continue }
-        Assert-CojvrNoReparse $Path
-        # Bound memory and report size; never collect dumps, saves or archives.
+function ConvertFrom-CojvrReportBytes([byte[]]$Bytes) {
+    $Buffer = [IO.MemoryStream]::new($Bytes, $false)
+    try {
+        $Reader = [IO.StreamReader]::new($Buffer)
+        try { return $Reader.ReadToEnd() } finally { $Reader.Dispose() }
+    } finally { $Buffer.Dispose() }
+}
+
+function Read-CojvrReportAttachment([string]$Path, [int]$Limit = 4MB, [switch]$Fault, [switch]$Log) {
+    try { Assert-CojvrNoReparse $Path }
+    catch { return @{status='omitted';reason='invalid_path'} }
+
+    try {
         $Stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
         try {
-            if ($Stream.Length -gt 4MB) { [void]$Stream.Seek(-4MB, [IO.SeekOrigin]::End) }
-            $Reader = [IO.StreamReader]::new($Stream)
-            try { $Text = $Reader.ReadToEnd() } finally { $Reader.Dispose() }
+            $Length = $Stream.Length
+            if ($Fault -and $Length -gt $Limit) { return @{status='omitted';reason='too_large';sourceBytes=$Length} }
+            $Offset = [Math]::Max(0L, $Length - $Limit)
+            $Prefix = ''
+            $StartsOnLine = $true
+            $Reader = [IO.BinaryReader]::new($Stream)
+            try {
+                if ($Log -and $Offset -gt 0) {
+                    # Look for a complete native start marker in the omitted prefix without saving it.
+                    $PrefixBytes = $Reader.ReadBytes([int][Math]::Min($Offset, 64KB))
+                    $Prefix = ConvertFrom-CojvrReportBytes $PrefixBytes
+                    $Prefix = $Prefix.Substring(0, $Prefix.LastIndexOf("`n") + 1)
+                    [void]$Stream.Seek($Offset - 1, [IO.SeekOrigin]::Begin)
+                    $StartsOnLine = $Reader.ReadByte() -eq 10
+                }
+                [void]$Stream.Seek($Offset, [IO.SeekOrigin]::Begin)
+                $Bytes = $Reader.ReadBytes([int]($Length - $Offset))
+                if ($Bytes.Length -ne ($Length - $Offset)) { return @{status='omitted';reason='changed_during_read'} }
+                $Text = ConvertFrom-CojvrReportBytes $Bytes
+            } finally { $Reader.Dispose() }
         } finally { $Stream.Dispose() }
-        foreach ($PrivatePath in @($GameDirectory, $env:USERPROFILE, $env:LOCALAPPDATA, $env:TEMP)) {
-            if (-not [string]::IsNullOrWhiteSpace($PrivatePath)) {
-                $Text = [regex]::Replace($Text, [regex]::Escape($PrivatePath.Replace('\','\\')), '<local-path>', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
-                $Text = [regex]::Replace($Text, [regex]::Escape($PrivatePath), '<local-path>', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        return @{status='included';sourceBytes=$Length;truncated=($Offset -gt 0);omittedPrefixBytes=$Offset;
+            text=$Text;prefix=$Prefix;startsOnLine=$StartsOnLine}
+    } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
+        return @{status='omitted';reason='missing'}
+    } catch [IO.IOException], [UnauthorizedAccessException] {
+        return @{status='omitted';reason='unreadable'}
+    }
+}
+
+function Get-CojvrReportRun([hashtable]$Attachment) {
+    if ($Attachment.status -ne 'included' -or $Attachment.truncated -or $Attachment.text -notmatch '^\s*\{') { return }
+    try { $Record = ConvertFrom-Json -InputObject $Attachment.text -ErrorAction Stop } catch { return }
+    $RunId = $Record.PSObject.Properties['runId']
+    $BuildId = $Record.PSObject.Properties['buildManifestId']
+    if ($null -ne $RunId -and $RunId.Value -is [string] -and $RunId.Value -cmatch '\A[A-Za-z0-9._-]{1,128}\z' -and
+        $null -ne $BuildId -and $BuildId.Value -is [string] -and $BuildId.Value -cmatch '\A[A-Za-z0-9._-]{1,128}\z') {
+        return @{runId=$RunId.Value;buildManifestId=$BuildId.Value;start=$null}
+    }
+}
+
+function Get-CojvrReportRunStart([hashtable]$Run, [hashtable]$Log) {
+    if ($Log.status -ne 'included') { return }
+    $Pattern = '(?m)^run_start: run_id=' + [regex]::Escape($Run.runId) +
+        ' build_manifest_id=' + [regex]::Escape($Run.buildManifestId) + ' pid=([1-9][0-9]{0,9})\r?$'
+    $Tail = $Log.text
+    if (-not $Log.startsOnLine) {
+        $FirstNewline = $Tail.IndexOf("`n")
+        $Tail = if ($FirstNewline -ge 0) { $Tail.Substring($FirstNewline + 1) } else { '' }
+    }
+    $StartMatches = @([regex]::Matches($Log.prefix, $Pattern)) + @([regex]::Matches($Tail, $Pattern))
+    $ProcessId = [uint32]0
+    if ($StartMatches.Count -eq 1 -and [uint32]::TryParse($StartMatches[0].Groups[1].Value, [ref]$ProcessId)) {
+        return @{pid=$ProcessId}
+    }
+}
+
+function Write-CojvrReportAttachment([hashtable]$Attachment, [string]$Destination, [string[]]$PrivatePaths) {
+    if ($Attachment.status -eq 'included') {
+        $Text = $Attachment.text
+        foreach ($PrivatePath in $PrivatePaths) {
+            $Text = [regex]::Replace($Text, [regex]::Escape($PrivatePath.Replace('\','\\')), '<local-path>', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+            $Text = [regex]::Replace($Text, [regex]::Escape($PrivatePath), '<local-path>', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        }
+        [IO.File]::WriteAllText($Destination, $Text, [Text.UTF8Encoding]::new($false))
+        foreach ($Key in @('text','prefix','startsOnLine')) { $Attachment.Remove($Key) }
+    }
+}
+
+function New-CojvrPublicReport {
+    param([string]$GameDirectory, [string]$OutputDirectory, [string]$Version)
+    $GameDirectory = [IO.Path]::GetFullPath($GameDirectory)
+    $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
+    Assert-CojvrNoReparse $GameDirectory
+    Assert-CojvrNoReparse $OutputDirectory
+    [void][IO.Directory]::CreateDirectory($OutputDirectory)
+    $Name = 'cojvr-report-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ') + '-' + [guid]::NewGuid().ToString('N').Substring(0,8)
+    $Zip = Join-Path $OutputDirectory ($Name + '.zip')
+    $Scratch = Join-Path $OutputDirectory ($Name + '.partial')
+    New-Item -ItemType Directory -Path $Scratch -ErrorAction Stop | Out-Null
+    try {
+        $Folder = Join-Path $Scratch 'content'
+        [void][IO.Directory]::CreateDirectory($Folder)
+        $PrivatePaths = @($GameDirectory, $env:USERPROFILE, $env:LOCALAPPDATA, $env:TEMP) |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object Length -Descending
+        $Attachments = [ordered]@{}
+        $Run = $null
+        $Names = @('.cojvr-run.json','cojvr.log','callstack.txt','.cojvr-public-install.json','.cojvr-d3d9-stage.json','cojvr-native-stereo-summary.json')
+        foreach ($SourceName in $Names) {
+            $EntryName = $SourceName.TrimStart('.')
+            $Attachment = Read-CojvrReportAttachment (Join-Path $GameDirectory $SourceName) -Log:($SourceName -eq 'cojvr.log')
+            if ($SourceName -eq '.cojvr-run.json') { $Run = Get-CojvrReportRun $Attachment }
+            if ($SourceName -eq 'cojvr.log' -and $null -ne $Run) { $Run.start = Get-CojvrReportRunStart $Run $Attachment }
+            if ($SourceName -eq '.cojvr-public-install.json' -and $Attachment.status -eq 'included') {
+                # The persisted recovery target may be in redirected Documents
+                # outside all known local path prefixes.
+                try {
+                    if ($Attachment.truncated -or $Attachment.text -notmatch '^\s*\{') { throw 'Incomplete install journal.' }
+                    $Install = ConvertFrom-Json -InputObject $Attachment.text -ErrorAction Stop
+                    $Install.PSObject.Properties.Remove('videoPath')
+                    $Attachment.text = $Install | ConvertTo-Json -Depth 20
+                } catch {
+                    $Attachment = @{status='omitted';reason='invalid_install_journal';sourceBytes=$Attachment.sourceBytes;
+                        truncated=$Attachment.truncated;omittedPrefixBytes=$Attachment.omittedPrefixBytes}
+                }
+            }
+            Write-CojvrReportAttachment $Attachment (Join-Path $Folder $EntryName) $PrivatePaths
+            $Attachments[$EntryName] = $Attachment
+        }
+        if ($null -ne $Run) {
+            $RunPattern = '(?m)^run_id=' + [regex]::Escape($Run.runId) + '\r?$'
+            $BuildPattern = '(?m)^build_manifest_id=' + [regex]::Escape($Run.buildManifestId) + '\r?$'
+            $Faults = Get-ChildItem -LiteralPath $GameDirectory -Filter 'cojvr-render-fault-*.txt' -File |
+                Where-Object { $_.Name -cmatch '\Acojvr-render-fault-[0-9]+\.txt\z' } |
+                Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 4
+            foreach ($Fault in $Faults) {
+                $Attachment = Read-CojvrReportAttachment $Fault.FullName -Limit 16KB -Fault
+                if ($Attachment.status -eq 'included' -and ($Attachment.text -cnotmatch $RunPattern -or $Attachment.text -cnotmatch $BuildPattern)) {
+                    $Attachment = @{status='omitted';reason='identity_mismatch'}
+                }
+                Write-CojvrReportAttachment $Attachment (Join-Path $Folder $Fault.Name) $PrivatePaths
+                $Attachments[$Fault.Name] = $Attachment
             }
         }
-        [IO.File]::WriteAllText((Join-Path $Folder $Name.TrimStart('.')), $Text, [Text.UTF8Encoding]::new($false))
+        $Info = @{schemaVersion=1;releaseVersion=$Version;createdUtc=[DateTime]::UtcNow.ToString('o');osVersion=[Environment]::OSVersion.Version.ToString();is64BitOperatingSystem=[Environment]::Is64BitOperatingSystem;headsetAcceptance='not_evaluated';note='Community report, not canonical validation. Inspect text for private information before attaching manually.';
+            run=$Run;attachments=$Attachments}
+        Write-CojvrPublicJson (Join-Path $Folder 'report.json') $Info
+        try {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+            $TemporaryZip = Join-Path $Scratch 'report.zip.partial'
+            [IO.Compression.ZipFile]::CreateFromDirectory($Folder, $TemporaryZip)
+            Assert-CojvrNoReparse $Zip
+            # Publish the completed archive with a same-volume rename.
+            [IO.File]::Move($TemporaryZip, $Zip)
+        } catch { throw "Could not create the diagnostic ZIP. $($_.Exception.Message)" }
+    } finally {
+        try {
+            Assert-CojvrNoReparse $Scratch
+            [IO.Directory]::Delete($Scratch, $true)
+        } catch { Write-Warning 'Could not remove temporary diagnostic files.' }
     }
-    $Info = @{schemaVersion=1;releaseVersion=$Version;createdUtc=[DateTime]::UtcNow.ToString('o');osVersion=[Environment]::OSVersion.Version.ToString();is64BitOperatingSystem=[Environment]::Is64BitOperatingSystem;headsetAcceptance='not_evaluated';note='Community report, not canonical validation. Inspect text for private information before attaching manually.'}
-    Write-CojvrPublicJson (Join-Path $Folder 'report.json') $Info
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $Zip = $Folder + '.zip'
-    [IO.Compression.ZipFile]::CreateFromDirectory($Folder, $Zip)
     return $Zip
 }

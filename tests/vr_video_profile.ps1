@@ -150,7 +150,11 @@ try {
     $RealJournalWriter = (Get-Command Write-CoJVrVideoRecoveryJournal).ScriptBlock
     try {
         function Write-CoJVrVideoRecoveryJournal {
-            param([string]$StatePath, [object]$State)
+            param([string]$StatePath, [object]$State, [switch]$Create)
+            if ($State -is [Collections.IDictionary]) {
+                & $RealJournalWriter @PSBoundParameters
+                return
+            }
             $script:WriterProbeCount++
             Assert-Rejected {
                 $Writer = [IO.File]::Open($State.videoPath, 'Open', 'Write', 'ReadWrite')
@@ -307,9 +311,51 @@ try {
     Assert-True (Test-Path $VideoProfileStatePath) 'Corrupt backup rejection discarded recovery evidence.'
 
     [void](New-Fixture 'orphan-backup' "Resolution(2560,1440)`nFSAA(2)`n")
+    # A legacy pre-journal copy can be retired only while Video.scr still has
+    # exactly the same bytes and its destination is known.
+    Copy-Item -LiteralPath $VideoPath -Destination $VideoProfileBackupPath
+    Assert-True (Restore-CoJVrVideoProfile $VideoProfileStatePath $VideoProfileBackupPath -VideoPath $VideoPath) 'Verified legacy copy was not retired.'
+    Assert-True (-not (Test-Path $VideoProfileBackupPath)) 'Verified legacy copy blocked another apply.'
+    Assert-True (-not (Restore-CoJVrVideoProfile $VideoProfileStatePath $VideoProfileBackupPath -VideoPath $VideoPath)) 'Legacy cleanup was not idempotent.'
     [IO.File]::WriteAllText($VideoProfileBackupPath, 'original recovery evidence')
     Assert-Rejected { Apply-VrVideoProfile } 'Apply overwrote an orphaned backup.'
     Assert-True ([IO.File]::ReadAllText($VideoProfileBackupPath) -eq 'original recovery evidence') 'Orphaned backup was overwritten.'
+
+    foreach ($Point in @('before-copy','partial-copy','complete-copy','published-copy','foreign-video','missing-video')) {
+        $OriginalHash = New-Fixture "pending-$Point" $Original $true
+        $PendingCopy = $VideoProfileBackupPath + '.pending'
+        $PendingState = @{schemaVersion=1; videoPath=$VideoPath; originalSha256=$OriginalHash; appliedSha256=('F'*64); backupPending=$true}
+        Write-CoJVrVideoRecoveryJournal $VideoProfileStatePath $PendingState -Create
+        switch ($Point) {
+            'partial-copy' { [IO.File]::WriteAllText($PendingCopy, 'partial copy') }
+            'complete-copy' { Copy-Item -LiteralPath $VideoPath -Destination $PendingCopy }
+            'published-copy' { Copy-Item -LiteralPath $VideoPath -Destination $VideoProfileBackupPath }
+            'foreign-video' {
+                Copy-Item -LiteralPath $VideoPath -Destination $VideoProfileBackupPath
+                [IO.File]::WriteAllBytes($VideoPath, $ForeignBytes)
+            }
+            'missing-video' { Remove-Item -LiteralPath $VideoPath }
+        }
+        if ($Point -in @('partial-copy','foreign-video','missing-video')) {
+            foreach ($Attempt in 1..2) {
+                Assert-Rejected { Restore-VrVideoProfile } "Unsafe pending recovery at $Point was accepted."
+                Assert-True (Test-Path $VideoProfileStatePath) "Unsafe pending recovery at $Point lost its evidence."
+            }
+            if ($Point -eq 'partial-copy') {
+                Assert-True ([IO.File]::ReadAllText($PendingCopy) -ceq 'partial copy') 'Partial bytes were changed.'
+            } elseif ($Point -eq 'foreign-video') {
+                Assert-True ((Get-FileHash $VideoPath).Hash -eq $ForeignHash -and
+                    (Get-FileHash $VideoProfileBackupPath).Hash -eq $OriginalHash) 'Pending recovery touched foreign bytes or its backup.'
+            } else {
+                Assert-True (-not (Test-Path $VideoPath)) 'Pending recovery created a missing destination.'
+            }
+        } else {
+            Assert-True (Restore-VrVideoProfile) "Safe pending recovery at $Point failed."
+            Assert-True (-not (Restore-VrVideoProfile)) "Pending recovery at $Point was not idempotent."
+            Assert-True ((Get-FileHash $VideoPath).Hash -eq $OriginalHash -and
+                -not (Test-Path $PendingCopy) -and -not (Test-Path $VideoProfileBackupPath)) "Pending recovery at $Point did not preserve the original."
+        }
+    }
 
     $OriginalHash = New-Fixture 'journal-write-failure' "Resolution(2560,1440)`nFSAA(2)`n"
     $VideoProfileStatePath = Join-Path $LocalStateDirectory 'missing-parent/profile.json'

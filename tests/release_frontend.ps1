@@ -91,25 +91,96 @@ try {
     Assert-Rejects { Assert-CojvrPublicOwnership $Game } 'Foreign development staging accepted.'
     Write-CojvrPublicJson (Join-Path $Game '.cojvr-public-install.json') @{schemaVersion=1;manifestType='cojvr-public-install';installId=('a'*32);phase='unknown';buildManifestId='../outside'}
     Assert-Rejects { Assert-CojvrPublicOwnership $Game } 'Invalid public recovery identity accepted.'
-    [IO.File]::WriteAllText((Join-Path $Game 'cojvr.log'), ('log ' + $env:USERPROFILE + '\private'))
-    [IO.File]::WriteAllText((Join-Path $Game 'secret.sav'), 'never include saves')
-    [IO.File]::WriteAllText((Join-Path $Game '.cojvr-run.json'), '{"runId":"report-run","buildManifestId":"report-build"}')
-    [IO.File]::WriteAllText((Join-Path $Game 'cojvr-render-fault-123.txt'), "run_id=report-run`nbuild_manifest_id=report-build`n")
-    [IO.File]::WriteAllText((Join-Path $Game 'cojvr-render-fault-999.txt'), "run_id=stale-run`nbuild_manifest_id=report-build`n")
+    $ReportGame = Join-Path $Root 'report-only game'
+    New-Item -ItemType Directory -Path $ReportGame | Out-Null
+    $LogPath = Join-Path $ReportGame 'cojvr.log'
+    $Log = "run_start: run_id=old-run build_manifest_id=report-build pid=12`r`n" +
+        "run_start: run_id=report-run build_manifest_id=wrong-build pid=34`r`n" +
+        "run_start: run_id=report-run build_manifest_id=report-build pid=123`r`n" +
+        ('x' * 4MB) + "`r`nrun_start: run_id=other-run build_manifest_id=report-build pid=56`r`n" +
+        ('tail ' + $env:USERPROFILE + '\private ' + $ReportGame.Replace('\','\\'))
+    [IO.File]::WriteAllText($LogPath, $Log)
+    [IO.File]::WriteAllText((Join-Path $ReportGame 'secret.sav'), 'never include saves')
+    [IO.File]::WriteAllText((Join-Path $ReportGame 'crash.dmp'), 'never include dumps')
+    [IO.File]::WriteAllText((Join-Path $ReportGame 'other.txt'), 'never include unlisted text')
+    $ReportRunPath = Join-Path $ReportGame '.cojvr-run.json'
+    [IO.File]::WriteAllText($ReportRunPath, '{"runId":"report-run","buildManifestId":"report-build"}')
+    Write-CojvrPublicJson (Join-Path $ReportGame '.cojvr-public-install.json') @{
+        videoPath='D:\redirected-private\Video.scr'; manualReload=$false
+    }
+    [IO.File]::WriteAllText((Join-Path $ReportGame 'cojvr-render-fault-123.txt'), "run_id=report-run`nbuild_manifest_id=report-build`n")
+    [IO.File]::WriteAllText((Join-Path $ReportGame 'cojvr-render-fault-999.txt'), "run_id=stale-run`nbuild_manifest_id=report-build`n")
+    $VanishingFault = Join-Path $ReportGame 'cojvr-render-fault-777.txt'
+    [IO.File]::WriteAllText($VanishingFault, "run_id=report-run`nbuild_manifest_id=report-build`n")
+    $CallstackPath = Join-Path $ReportGame 'callstack.txt'
+    [IO.File]::WriteAllText($CallstackPath, 'locked callstack')
+    $Outside = Join-Path $Root 'unlisted report content'
+    [void][IO.Directory]::CreateDirectory($Outside)
+    [IO.File]::WriteAllText((Join-Path $Outside 'private.txt'), 'never follow links')
+    $LinkedStage = Join-Path $ReportGame '.cojvr-d3d9-stage.json'
+    [void](New-Item -ItemType Junction -Path $LinkedStage -Target $Outside)
     $Reports = Join-Path $Root 'reports'
-    $Zip = New-CojvrPublicReport -GameDirectory $Game -OutputDirectory $Reports -Version 'test'
+    $Lease = [IO.File]::Open($CallstackPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+    try {
+        $Zip = & {
+            $OriginalPathCheck = ${function:Assert-CojvrNoReparse}
+            function Assert-CojvrNoReparse([string]$Path, [switch]$AllowCloudFiles) {
+                & $OriginalPathCheck $Path -AllowCloudFiles:$AllowCloudFiles
+                if ($Path -eq $VanishingFault) { [IO.File]::Delete($Path) }
+            }
+            New-CojvrPublicReport -GameDirectory $ReportGame -OutputDirectory $Reports -Version 'test'
+        }
+    } finally {
+        $Lease.Dispose()
+        [IO.Directory]::Delete($LinkedStage)
+    }
+    Assert-True (@(Get-ChildItem -LiteralPath $Reports -Force).Count -eq 1) 'Report left unpacked output.'
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $Archive = [IO.Compression.ZipFile]::OpenRead($Zip)
     try {
-        Assert-True (@($Archive.Entries | Where-Object { $_.FullName -like '*.sav' }).Count -eq 0) 'Report leaked save.'
-        Assert-True ($null -ne $Archive.GetEntry('cojvr-render-fault-123.txt')) 'Current native fault report omitted.'
-        Assert-True ($null -eq $Archive.GetEntry('cojvr-render-fault-999.txt')) 'Stale fault report included.'
+        $ExpectedEntries = @('cojvr.log','cojvr-run.json','cojvr-public-install.json','cojvr-render-fault-123.txt','report.json')
+        Assert-True (-not (Compare-Object $ExpectedEntries @($Archive.Entries.FullName))) 'Report inventory included an omitted file or lost a readable attachment.'
+        $Reader = [IO.StreamReader]::new($Archive.GetEntry('report.json').Open())
+        try { $Info = $Reader.ReadToEnd() | ConvertFrom-Json } finally { $Reader.Dispose() }
+        $Reader = [IO.StreamReader]::new($Archive.GetEntry('cojvr-public-install.json').Open())
+        try { $Install = $Reader.ReadToEnd() | ConvertFrom-Json } finally { $Reader.Dispose() }
+        Assert-True ($null -eq $Install.PSObject.Properties['videoPath'] -and
+            $Install.manualReload -eq $false) 'Report exposed the redirected video path or removed the installed choice.'
+        Assert-True ($Info.headsetAcceptance -ceq 'not_evaluated' -and $Info.run.runId -ceq 'report-run' -and
+            $Info.run.buildManifestId -ceq 'report-build' -and $Info.run.start.pid -eq 123) 'Report lost the matching native startup identity.'
+        $Attachments = $Info.attachments
+        Assert-True ($Attachments.'callstack.txt'.reason -ceq 'unreadable' -and
+            $Attachments.'cojvr-render-fault-777.txt'.reason -ceq 'missing' -and
+            $Attachments.'cojvr-render-fault-999.txt'.reason -ceq 'identity_mismatch' -and
+            $Attachments.'cojvr-d3d9-stage.json'.reason -ceq 'invalid_path') 'Report omitted the attachment failure reasons.'
+        $LogInfo = $Attachments.'cojvr.log'
+        $LogBytes = (Get-Item -LiteralPath $LogPath).Length
+        Assert-True ($LogInfo.status -ceq 'included' -and $LogInfo.truncated -and $LogInfo.sourceBytes -eq $LogBytes -and
+            $LogInfo.omittedPrefixBytes -eq ($LogBytes - 4MB)) 'Report did not describe the missing log prefix.'
         $Entry = $Archive.GetEntry('cojvr.log')
-        Assert-True ($null -ne $Entry) 'Report omitted log.'
         $Reader = [IO.StreamReader]::new($Entry.Open())
         try { $Text = $Reader.ReadToEnd() } finally { $Reader.Dispose() }
-        Assert-True (-not $Text.Contains($env:USERPROFILE)) 'Report leaked user-profile path.'
+        Assert-True ($Entry.Length -le 4MB -and $Text.Contains('tail <local-path>\private <local-path>') -and
+            -not $Text.Contains($env:USERPROFILE) -and -not $Text.Contains($ReportGame.Replace('\','\\'))) 'Report lost the bounded, sanitized log tail.'
     } finally { $Archive.Dispose() }
+    Assert-True (-not [IO.File]::Exists($VanishingFault)) 'Fixture failed to remove the enumerated fault file.'
+
+    # Make the archive destination unavailable after the report text has been written.
+    $FailedReports = Join-Path $Root 'failed reports'
+    $ZipFailure = & {
+        $OriginalJsonWriter = ${function:Write-CojvrPublicJson}
+        function Write-CojvrPublicJson([string]$Path, [object]$Value) {
+            & $OriginalJsonWriter $Path $Value
+            if ([IO.Path]::GetFileName($Path) -ceq 'report.json') {
+                $Scratch = Split-Path (Split-Path $Path -Parent) -Parent
+                [IO.File]::WriteAllText((Join-Path $Scratch 'report.zip.partial'), 'occupied temporary ZIP path')
+            }
+        }
+        try { New-CojvrPublicReport -GameDirectory $ReportGame -OutputDirectory $FailedReports -Version 'test' }
+        catch { $_.Exception.Message }
+    }
+    Assert-True ($ZipFailure -match '^Could not create the diagnostic ZIP\.' -and
+        @(Get-ChildItem -LiteralPath $FailedReports -Force).Count -eq 0) 'ZIP failure did not report an error and clean its temporary output.'
     Write-Host 'PASS release frontend: inventory, relocation, tampering, traversal, duplicates, unknown game, ownership and private diagnostics.'
     Assert-True (Test-Path -LiteralPath (Join-Path $SourceDirectory 'release/cojvr.ps1')) 'Public installer command is not implemented.'
     $Package = New-Package

@@ -20,7 +20,8 @@ function Apply-CoJVrVideoProfile {
         [Parameter(Mandatory = $true)] [string]$BackupPath,
         [ValidateSet('preserve', '2804x2860')] [string]$NativeResolution = 'preserve',
         [object]$ExperimentalWidth = 0,
-        [object]$ExperimentalHeight = 0
+        [object]$ExperimentalHeight = 0,
+        [string]$ExpectedOriginalSha256
     )
 
     # Explicit startup experiments only: integer representation is checked by
@@ -35,14 +36,25 @@ function Apply-CoJVrVideoProfile {
     if ($Experimental -and $NativeResolution -ne 'preserve') {
         throw 'Experimental startup dimensions cannot be combined with a fixed NativeResolution override.'
     }
-    if ((Test-Path -LiteralPath $StatePath) -or (Test-Path -LiteralPath $BackupPath)) {
+    if ((Test-Path -LiteralPath $StatePath) -or (Test-Path -LiteralPath $BackupPath) -or
+        (Test-Path -LiteralPath ($BackupPath + '.pending'))) {
         throw 'A VR video profile or recovery backup already exists. Restore it before preparing another candidate.'
     }
     if (-not (Test-Path -LiteralPath $VideoPath -PathType Leaf)) {
         throw "Call of Juarez Video.scr was not found at '$VideoPath'."
     }
 
-    $Text = [IO.File]::ReadAllText($VideoPath)
+    $OriginalBytes = [IO.File]::ReadAllBytes($VideoPath)
+    $Snapshot = [IO.MemoryStream]::new($OriginalBytes)
+    $Reader = [IO.StreamReader]::new($Snapshot)
+    try {
+        $OriginalHash = Get-CoJVrVideoStreamHash $Snapshot
+        $Snapshot.Position = 0
+        $Text = $Reader.ReadToEnd()
+    } finally { $Reader.Dispose() }
+    if ($ExpectedOriginalSha256 -and $OriginalHash -ne $ExpectedOriginalSha256) {
+        throw 'Video.scr does not match the expected original settings.'
+    }
     # Count active declarations separately so a malformed duplicate cannot hide
     # beside one valid setting. ! declarations and // comments are not active.
     $ResolutionPattern = '(?im)^[\t ]*Resolution\([\t ]*(?<width>[0-9]+)[\t ]*,[\t ]*(?<height>[0-9]+)[\t ]*\)[\t ]*(?://[^\r\n]*)?\r?$'
@@ -83,12 +95,10 @@ function Apply-CoJVrVideoProfile {
         $Updated = [regex]::Replace($Updated, '(?im)^([\t ]*)(Fullscreen\()', '${1}// VR native-resolution trial: ${2}')
     }
     $Encoding = [Text.UTF8Encoding]::new($false)
-    $AppliedBytes = if ($Updated -eq $Text) { [IO.File]::ReadAllBytes($VideoPath) } else { $Encoding.GetBytes($Updated) }
+    $AppliedBytes = if ($Updated -eq $Text) { $OriginalBytes } else { $Encoding.GetBytes($Updated) }
     $Hasher = [Security.Cryptography.SHA256]::Create()
     try { $AppliedHash = [BitConverter]::ToString($Hasher.ComputeHash($AppliedBytes)).Replace('-', '') } finally { $Hasher.Dispose() }
 
-    Copy-Item -LiteralPath $VideoPath -Destination $BackupPath
-    $OriginalHash = (Get-FileHash -LiteralPath $BackupPath -Algorithm SHA256).Hash.ToUpperInvariant()
     $State = [ordered]@{
         schemaVersion = 1
         videoPath = $VideoPath
@@ -104,11 +114,39 @@ function Apply-CoJVrVideoProfile {
         requestedHeight = $ExperimentalHeight
         windowed = -not [regex]::IsMatch($Updated, '(?im)^[\t ]*Fullscreen\b')
         fsaa = 0
+        backupPending = $true
     }
+    $PendingPath = $BackupPath + '.pending'
+    $JournalPublished = $false
     try {
-        # Persist recovery before mutation so an interrupted apply is restorable.
-        [IO.File]::WriteAllText($StatePath, ($State | ConvertTo-Json) + [Environment]::NewLine, $Encoding)
-        if ($Updated -ne $Text) { [IO.File]::WriteAllBytes($VideoPath, $AppliedBytes) }
+        # Publish intent first. A crash cannot leave an unlabelled original.
+        Write-CoJVrVideoRecoveryJournal $StatePath $State -Create
+        $JournalPublished = $true
+        $Pending = [IO.File]::Open($PendingPath, 'CreateNew', 'Write', 'None')
+        try {
+            $Pending.Write($OriginalBytes, 0, $OriginalBytes.Length)
+            $Pending.Flush($true)
+        } finally { $Pending.Dispose() }
+        [IO.File]::Move($PendingPath, $BackupPath)
+        if ((Get-FileHash -LiteralPath $BackupPath -Algorithm SHA256 -ErrorAction Stop).Hash -ne $OriginalHash) {
+            throw 'The published video backup does not match the recorded original settings.'
+        }
+        $Access = if ($Updated -eq $Text) { 'Read' } else { 'ReadWrite' }
+        $Share = if ($Access -eq 'Read') { 'Read' } else { 'None' }
+        $Destination = [IO.File]::Open($VideoPath, 'Open', $Access, $Share)
+        try {
+            if ((Get-CoJVrVideoStreamHash $Destination) -ne $OriginalHash) {
+                throw 'Video.scr changed since the backup was captured; recovery evidence retained.'
+            }
+            $State.backupPending = $false
+            Write-CoJVrVideoRecoveryJournal $StatePath $State
+            if ($Updated -ne $Text) {
+                $Destination.Position = 0
+                $Destination.Write($AppliedBytes, 0, $AppliedBytes.Length)
+                $Destination.SetLength($AppliedBytes.Length)
+                $Destination.Flush($true)
+            }
+        } finally { $Destination.Dispose() }
         if ((Get-FileHash -LiteralPath $VideoPath -Algorithm SHA256).Hash -ne $AppliedHash) {
             throw 'Video.scr does not match the recorded applied profile.'
         }
@@ -118,10 +156,8 @@ function Apply-CoJVrVideoProfile {
         $ApplyError = $_
         # Retain the journal and backup if rollback fails; finish can retry.
         try {
-            if (Test-Path -LiteralPath $StatePath -PathType Leaf) {
+            if ($JournalPublished) {
                 [void](Restore-CoJVrVideoProfile -StatePath $StatePath -BackupPath $BackupPath)
-            } else {
-                Remove-Item -LiteralPath $BackupPath -Force
             }
         } catch {
             throw "Video profile apply failed: $($ApplyError.Exception.Message) Rollback failed; recovery evidence retained: $($_.Exception.Message)"
@@ -133,18 +169,44 @@ function Apply-CoJVrVideoProfile {
 function Restore-CoJVrVideoProfile {
     param(
         [Parameter(Mandatory = $true)] [string]$StatePath,
-        [Parameter(Mandatory = $true)] [string]$BackupPath
+        [Parameter(Mandatory = $true)] [string]$BackupPath,
+        [string]$VideoPath
     )
 
-    if (-not (Test-Path -LiteralPath $StatePath -PathType Leaf)) { return $false }
+    $PendingPath = $BackupPath + '.pending'
+    if (-not (Test-Path -LiteralPath $StatePath -PathType Leaf)) {
+        if ((Test-Path -LiteralPath $StatePath) -or (Test-Path -LiteralPath $PendingPath)) {
+            throw 'Ambiguous VR video-profile recovery files; preserve the backup and journal.'
+        }
+        if (-not (Test-Path -LiteralPath $BackupPath)) { return $false }
+        # Legacy copied before publishing the journal. An explicit target and
+        # its unchanged bytes are the only proof this copy is safe to retire.
+        return Clear-CoJVrPendingVideoBackup $VideoPath $BackupPath
+    }
     $State = Get-Content -LiteralPath $StatePath -Encoding UTF8 -Raw | ConvertFrom-Json
+    if ($VideoPath -and [IO.Path]::GetFullPath([string]$State.videoPath) -ne [IO.Path]::GetFullPath($VideoPath)) {
+        throw 'The VR video-profile journal belongs to another destination.'
+    }
     $VideoPath = [string]$State.videoPath
-    if ([string]::IsNullOrWhiteSpace($VideoPath) -or
+    if ($State.schemaVersion -ne 1 -or [string]::IsNullOrWhiteSpace($VideoPath) -or
         [string]$State.originalSha256 -notmatch '^[0-9a-fA-F]{64}$' -or
         [string]$State.appliedSha256 -notmatch '^[0-9a-fA-F]{64}$') {
         throw 'The VR video-profile recovery journal is invalid.'
     }
     $OriginalHash = ([string]$State.originalSha256).ToUpperInvariant()
+    if ($State.PSObject.Properties['backupPending'] -and $State.backupPending -isnot [bool]) {
+        throw 'The VR video-profile backup phase is invalid.'
+    }
+    if ($State.PSObject.Properties['backupPending'] -and $State.backupPending) {
+        if ($State.PSObject.Properties['conflicts'] -or
+            ((Test-Path -LiteralPath $BackupPath) -and (Test-Path -LiteralPath $PendingPath))) {
+            throw 'Ambiguous pending video backup state; preserve recovery evidence.'
+        }
+        [void](Clear-CoJVrPendingVideoBackup $VideoPath @($BackupPath, $PendingPath) $OriginalHash)
+        Remove-Item -LiteralPath $StatePath -Force -ErrorAction Stop
+        return $true
+    }
+    if (Test-Path -LiteralPath $PendingPath) { throw 'Unexpected pending video backup; preserve recovery evidence.' }
     # Optional schema-1 conflicts entries are retained recovery evidence, each
     # with path and sha256. Older journals omit this field. Once journaled, every
     # copy must verify even on cleanup retries; never recreate a missing/bad copy.
@@ -232,6 +294,32 @@ function Restore-CoJVrVideoProfile {
     return $true
 }
 
+function Clear-CoJVrPendingVideoBackup {
+    param([string]$VideoPath, [string[]]$Paths, [string]$ExpectedHash)
+    if ([string]::IsNullOrWhiteSpace($VideoPath)) {
+        throw 'The video backup has no journal. Supply its verified Video.scr path or retain it for manual recovery.'
+    }
+    $Video = [IO.File]::Open($VideoPath, 'Open', 'Read', 'Read')
+    try {
+        $Hash = Get-CoJVrVideoStreamHash $Video
+        if ($ExpectedHash -and $Hash -ne $ExpectedHash) {
+            throw 'Video.scr no longer matches the pending backup baseline; recovery evidence retained.'
+        }
+        foreach ($Path in $Paths) {
+            if (-not (Test-Path -LiteralPath $Path)) { continue }
+            # Hold a write-denying lease through verification and cleanup.
+            $Copy = [IO.File]::Open($Path, 'Open', 'Read', 'Read, Delete')
+            try {
+                if ((Get-CoJVrVideoStreamHash $Copy) -ne $Hash) {
+                    throw 'Incomplete or ambiguous video backup; recovery evidence retained.'
+                }
+                Remove-Item -LiteralPath $Path -Force -ErrorAction Stop
+            } finally { $Copy.Dispose() }
+        }
+    } finally { $Video.Dispose() }
+    return $true
+}
+
 function Get-CoJVrVideoStreamHash {
     param([IO.Stream]$Stream)
     $Hasher = [Security.Cryptography.SHA256]::Create()
@@ -242,13 +330,19 @@ function Get-CoJVrVideoStreamHash {
 }
 
 function Write-CoJVrVideoRecoveryJournal {
-    param([string]$StatePath, [object]$State)
+    param([string]$StatePath, [object]$State, [switch]$Create)
     # Replace atomically so a failed/interrupted journal update cannot truncate
     # the previous recovery record. The temporary file is adjacent for one volume.
     $TemporaryPath = $StatePath + '.tmp-' + [guid]::NewGuid().ToString('N')
     try {
-        [IO.File]::WriteAllText($TemporaryPath, ($State | ConvertTo-Json -Depth 8) + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
-        [IO.File]::Replace($TemporaryPath, $StatePath, [NullString]::Value)
+        $Bytes = [Text.Encoding]::UTF8.GetBytes(($State | ConvertTo-Json -Depth 8) + [Environment]::NewLine)
+        $Journal = [IO.File]::Open($TemporaryPath, 'CreateNew', 'Write', 'None')
+        try {
+            $Journal.Write($Bytes, 0, $Bytes.Length)
+            $Journal.Flush($true)
+        } finally { $Journal.Dispose() }
+        if ($Create) { [IO.File]::Move($TemporaryPath, $StatePath) }
+        else { [IO.File]::Replace($TemporaryPath, $StatePath, [NullString]::Value) }
     } finally {
         if (Test-Path -LiteralPath $TemporaryPath -PathType Leaf) { Remove-Item -LiteralPath $TemporaryPath -Force }
     }

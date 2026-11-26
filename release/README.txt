@@ -249,6 +249,16 @@ saved resolution profile for that play session. It retains the installed feature
 set without repatching game archives. Start SteamVR manually before preparation
 for Auto/percentage profiles, then start the D3D9 game manually.
 
+If SteamVR quits during a VR session, close Call of Juarez normally. Start
+SteamVR again, prepare a fresh session with the game closed, then relaunch the
+game in D3D9 mode.
+
+Two game folders can share the same original Video.scr in Documents. Recover
+or uninstall the current owner before installing the mod in the other folder.
+If you are updating a legacy package, do this before using a second game folder
+with the same settings. Keep all backups if a video recovery reports a hash
+mismatch or an unknown destination.
+
 MANUAL RELOAD
 
 In the installer, Advanced > manual reload installation mode offers Keep current,
@@ -258,6 +268,8 @@ the session. Changing the dropdown alone does not change the installation.
 Tracked head/body, independent hands and physical melee remain enabled.
 Ordinary updates preserve the installed choice, and Prepare session respects it
 without repatching the archives. Start SteamVR first for Auto/percentage profiles.
+If an update returns to the original game after a failure, Keep current uses the
+saved choice on retry. Choose On or Off to change it before retrying.
 Current source adds Options > Game > VR manual reload with Install default,
 Off and On (Spanish: Según instalación, No, Sí). Install default follows the
 installed choice. Off requests conventional native reload; On requires verified
@@ -471,7 +483,8 @@ REPORTING
 
 Inspect the local diagnostic report for private paths or other personal data
 before manually attaching it to a GitHub bug issue. Include the package version,
-chapter/checkpoint, headset, controllers, GPU and reproduction steps. Do not
+chapter/checkpoint, headset, controllers, GPU and reproduction steps.
+report.json lists unavailable or truncated attachments. Do not
 attach saves, memory dumps or unrelated personal files without reviewing them.
 https://github.com/rubocopter/call_of_juarez_vr/issues/new?template=bug_report.yml
 

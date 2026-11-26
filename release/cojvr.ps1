@@ -57,28 +57,139 @@ function Assert-PublicStageIdentity([string]$Game, [object]$State) {
         }
     }
 }
-function Restore-PublicInstall([string]$Game, [object]$State) {
+function Restore-PublicInstall([string]$Game, [object]$State, [string]$Video) {
     Assert-PublicStageIdentity $Game $State
     Assert-PublicVideoRecoveryPaths $Game
-    [void](Restore-CoJVrVideoProfile -StatePath (Join-Path $Game '.cojvr-session-video.json') -BackupPath (Join-Path $Game '.cojvr-session-video.backup'))
+    [void](Restore-CoJVrVideoProfile -StatePath (Join-Path $Game '.cojvr-session-video.json') -BackupPath (Join-Path $Game '.cojvr-session-video.backup') -VideoPath $Video)
     $Stage = Join-Path $Game '.cojvr-d3d9-stage.json'
     $Journal = Join-Path $Game '.cojvr-deployment-transaction.json'
     if ((Test-Path -LiteralPath $Stage) -or (Test-Path -LiteralPath $Journal)) {
         & (Join-Path $PSScriptRoot 'tools/unstage_d3d9_proxy.ps1') -GameDirectory $Game
     }
-    [void](Restore-CoJVrVideoProfile -StatePath (Join-Path $Game '.cojvr-public-video.json') -BackupPath (Join-Path $Game '.cojvr-public-video.backup'))
-    Remove-Item -LiteralPath (Join-Path $Game '.cojvr-public-install.json') -Force
+    [void](Restore-CoJVrVideoProfile -StatePath (Join-Path $Game '.cojvr-public-video.json') -BackupPath (Join-Path $Game '.cojvr-public-video.backup') -VideoPath $Video)
+    if ($Video) { Remove-PublicVideoOwner $Video $Game }
+    if ($null -ne $State) { Remove-Item -LiteralPath (Join-Path $Game '.cojvr-public-install.json') -Force }
 }
 function Assert-PublicVideoRecoveryPaths([string]$Game) {
     foreach ($Layer in @('public','session')) {
         $Journal = Join-Path $Game ('.cojvr-' + $Layer + '-video.json')
         Assert-CojvrNoReparse $Journal
-        Assert-CojvrNoReparse (Join-Path $Game ('.cojvr-' + $Layer + '-video.backup'))
+        $Backup = Join-Path $Game ('.cojvr-' + $Layer + '-video.backup')
+        Assert-CojvrNoReparse $Backup
+        Assert-CojvrNoReparse ($Backup + '.pending')
         if (Test-Path -LiteralPath $Journal -PathType Leaf) {
             $VideoState = Get-Content -LiteralPath $Journal -Encoding UTF8 -Raw | ConvertFrom-Json
             Assert-CojvrNoReparse ([string]$VideoState.videoPath) -AllowCloudFiles
+            foreach ($Conflict in @($VideoState.conflicts)) {
+                if ($null -eq $Conflict) { continue }
+                $ConflictPattern = '^' + [regex]::Escape([string]$VideoState.videoPath) + '\.conflict-[a-f0-9]{32}$'
+                if ([string]$Conflict.path -notmatch $ConflictPattern) {
+                    throw 'Unexpected video conflict copy path; preserve recovery evidence.'
+                }
+                Assert-CojvrNoReparse ([string]$Conflict.path) -AllowCloudFiles
+            }
         }
     }
+}
+function Get-PublicVideoRecoveryPath([string]$Game, [object]$State, [string]$LegacyVideo) {
+    Assert-PublicVideoRecoveryPaths $Game
+    $Video = [string]$State.videoPath
+    $Baseline = $null
+    foreach ($Layer in @('public','session')) {
+        $Journal = Join-Path $Game ('.cojvr-' + $Layer + '-video.json')
+        if (-not (Test-Path -LiteralPath $Journal -PathType Leaf)) { continue }
+        $Profile = Get-Content -LiteralPath $Journal -Encoding UTF8 -Raw | ConvertFrom-Json
+        $ProfilePath = [IO.Path]::GetFullPath([string]$Profile.videoPath)
+        if (($Video -and [IO.Path]::GetFullPath($Video) -ne $ProfilePath) -or
+            ($Layer -eq 'session' -and ($null -eq $Baseline -or $Profile.originalSha256 -ne $Baseline.appliedSha256))) {
+            throw 'The video recovery layers disagree; preserve all backups.'
+        }
+        $Video = $ProfilePath
+        if ($Layer -eq 'public') { $Baseline = $Profile }
+    }
+    if (-not $Video -and @(Get-ChildItem -LiteralPath $Game -Force -Filter '.cojvr-*-video.backup*' -ErrorAction Stop).Count) {
+        if (-not $LegacyVideo) {
+            throw 'A legacy video backup has no destination journal. Supply its verified Video.scr path or preserve it for recovery.'
+        }
+        $Video = [IO.Path]::GetFullPath($LegacyVideo)
+    }
+    if ($Video) { Assert-PublicVideoPath $Video }
+    return $Video
+}
+function Assert-PublicVideoPath([string]$Path) {
+    Assert-CojvrNoReparse $Path -AllowCloudFiles
+    $Info = Get-CojvrPathMetadata $Path
+    if ($null -ne $Info -and (
+        ($Info.Name -and $Info.Name -ne [IO.Path]::GetFileName($Path)) -or
+        (Get-Item -LiteralPath $Path -Force).LinkType -eq 'HardLink')) {
+        throw "Video ownership requires the long file name and a single directory entry: '$Path'."
+    }
+}
+function Read-PublicVideoOwner([string]$Video, [string]$Game) {
+    $Path = $Video + '.cojvr-owner.json'
+    Assert-PublicVideoPath $Path
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    $Owner = Get-Content -LiteralPath $Path -Encoding UTF8 -Raw | ConvertFrom-Json
+    if ($Owner.schemaVersion -ne 1 -or $Owner.gameDirectory -isnot [string] -or
+        $Owner.originalSha256 -notmatch '^[a-f0-9]{64}$' -or
+        -not [IO.Path]::IsPathRooted([string]$Owner.gameDirectory) -or
+        [IO.Path]::GetFullPath([string]$Owner.gameDirectory) -ne [string]$Owner.gameDirectory) {
+        throw 'Invalid Video.scr ownership record; preserve recovery evidence.'
+    }
+    if ($Owner.gameDirectory.TrimEnd('\') -eq $Game.TrimEnd('\')) { return $Owner }
+    # Recover a crash after owner publication or after complete restoration.
+    # A foreign owner can be retired only with both original bytes and an
+    # accessible, transaction-free game directory.
+    Assert-CojvrNoReparse $Owner.gameDirectory
+    if ((Test-Path -LiteralPath $Owner.gameDirectory -PathType Container) -and
+        -not (Assert-CojvrPublicOwnership $Owner.gameDirectory) -and
+        -not @(Get-ChildItem -LiteralPath $Owner.gameDirectory -Force -Filter '.cojvr-*-video.*' -ErrorAction Stop).Count -and
+        (Test-Path -LiteralPath $Video -PathType Leaf) -and
+        (Get-FileHash -LiteralPath $Video -Algorithm SHA256).Hash -eq $Owner.originalSha256) { return $null }
+    throw "Video.scr is owned by another Call of Juarez installation at '$($Owner.gameDirectory)'. Recover that installation first or select a different Video.scr file."
+}
+function Set-PublicVideoOwner([string]$Video, [string]$Game, [string]$OriginalHash) {
+    $Owner = Read-PublicVideoOwner $Video $Game
+    if ($null -ne $Owner) {
+        if ($Owner.originalSha256 -ne $OriginalHash) {
+            throw 'The Video.scr owner and recovery baseline disagree; preserve all backups.'
+        }
+        return
+    }
+    if ($OriginalHash -notmatch '^[a-f0-9]{64}$') { throw 'Missing or invalid Video.scr baseline hash.' }
+    $OwnerPath = $Video + '.cojvr-owner.json'
+    Write-CoJVrVideoRecoveryJournal $OwnerPath @{
+        schemaVersion=1; gameDirectory=$Game; originalSha256=$OriginalHash
+    } -Create:(-not (Test-Path -LiteralPath $OwnerPath))
+}
+function Remove-PublicVideoOwner([string]$Video, [string]$Game) {
+    if (-not $Video) { return }
+    $Owner = Read-PublicVideoOwner $Video $Game
+    if ($null -ne $Owner) {
+        $Original = [IO.File]::Open($Video, 'Open', 'Read', 'Read')
+        try {
+            if ((Get-CoJVrVideoStreamHash $Original) -ne $Owner.originalSha256) {
+                throw 'Video.scr does not match its restored original hash; ownership evidence retained.'
+            }
+            Remove-Item -LiteralPath ($Video + '.cojvr-owner.json') -Force
+        } finally { $Original.Dispose() }
+    }
+}
+function Read-PublicReloadRetry([string]$Game) {
+    $Path = Join-Path $Game '.cojvr-public-retry.json'
+    Assert-CojvrNoReparse $Path
+    if (Test-Path -LiteralPath $Path) {
+        $Retry = Get-Content -LiteralPath $Path -Encoding UTF8 -Raw | ConvertFrom-Json
+        if ($Retry.schemaVersion -ne 1 -or $Retry.manualReload -isnot [bool]) {
+            throw 'Invalid manual reload retry preference. Preserve the file and recover before installing.'
+        }
+        return $Retry
+    }
+}
+function Clear-PublicReloadRetry([string]$Game) {
+    $Path = Join-Path $Game '.cojvr-public-retry.json'
+    Assert-CojvrNoReparse $Path
+    if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Force }
 }
 function Install-PublicRuntime([object]$Manifest) {
     $Required = [version]([string]$Manifest.dependencies.vcRuntimeVersion).TrimStart('v')
@@ -252,8 +363,12 @@ function Update-PublicSessionVideo([string]$Game,[object]$Run) {
     if ((Get-FileHash -LiteralPath $Video -Algorithm SHA256).Hash -ne $Baseline.appliedSha256) {
         throw 'Installation video baseline changed outside a session. Recover/install before applying profiles.'
     }
+    # Older launchers may have stopped after copying the unmodified baseline.
+    if (Test-Path -LiteralPath $Backup) {
+        [void](Restore-CoJVrVideoProfile -StatePath $Journal -BackupPath $Backup -VideoPath $Video)
+    }
     $Applied=Apply-CoJVrVideoProfile -VideoPath $Video -StatePath $Journal -BackupPath $Backup `
-        -ExperimentalWidth $Decision.Width -ExperimentalHeight $Decision.Height
+        -ExperimentalWidth $Decision.Width -ExperimentalHeight $Decision.Height -ExpectedOriginalSha256 $Baseline.appliedSha256
     $Run.validation | Add-Member -NotePropertyName videoProfile -NotePropertyValue ([ordered]@{
         resolution=$Applied.resolution;nativeResolution=$Applied.nativeResolution;
         originalResolution=$Applied.originalResolution;windowed=$Applied.windowed;fsaa=$Applied.fsaa;
@@ -283,7 +398,12 @@ function Show-PublicManualReloadSelector([string]$Game) {
     [void](Read-CojvrRelease $PSScriptRoot)
     Assert-GameClosed
     $State = Assert-CojvrPublicOwnership $Game
-    $Current = if ($null -eq $State) { 'On (new installation default)' } elseif ($State.manualReload) { 'On' } else { 'Off' }
+    $Retry = if ($null -eq $State) { Read-PublicReloadRetry $Game }
+    $Current = if ($null -ne $State) {
+        if ($State.manualReload) { 'On' } else { 'Off' }
+    } elseif ($null -ne $Retry) {
+        if ($Retry.manualReload) { 'On (saved for retry)' } else { 'Off (saved for retry)' }
+    } else { 'On (new installation default)' }
     Write-Host "`nManual reload: $Current"
     Write-Host '1 On - motion-controller reload | 2 Off - conventional reload | 0 Cancel'
     Write-Host 'Applies through Install/update with the game closed. Tracked head/body, independent hands and physical melee remain enabled.'
@@ -414,18 +534,59 @@ function Invoke-PublicAction([string]$RequestedAction, [string]$Game, [bool]$Rel
     if (-not [Environment]::Is64BitOperatingSystem) { throw 'This package requires 64-bit Windows; the game remains x86.' }
     # Check originals before creating anything in the game directory.
     if ($RequestedAction -eq 'Install' -and $null -eq $State) { [void](Assert-CojvrPublicGame $Game) }
+    . (Join-Path $PSScriptRoot 'tools/coj_video_profile.ps1')
+    $RecoveryVideo = Get-PublicVideoRecoveryPath $Game $State $VideoSettingsPath
+    $VideoPath = ''
+    if ($RequestedAction -eq 'Install') {
+        $VideoPath = $VideoSettingsPath
+        if ([string]::IsNullOrWhiteSpace($VideoPath)) { $VideoPath = $RecoveryVideo }
+        if ([string]::IsNullOrWhiteSpace($VideoPath)) {
+            $VideoPath = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'call of juarez/out/Settings/Video.scr'
+        }
+        $VideoPath = [IO.Path]::GetFullPath($VideoPath)
+        Assert-PublicVideoPath $VideoPath
+        if ($VideoPath -ne $RecoveryVideo -and -not (Test-Path -LiteralPath $VideoPath -PathType Leaf)) {
+            throw 'Run the original game in D3D9 mode once to create Video.scr before installation.'
+        }
+    }
     $LockPath = Join-Path $Game '.cojvr-public.lock'
-    Assert-CojvrNoReparse $LockPath
-    $Lock = [IO.File]::Open($LockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    $Lock = $null
+    $VideoLocks = @()
     try {
+        # Acquire destination leases in path order, then the game lease.
+        # Recheck the recovery path under the game lease before trusting it.
+        foreach ($Path in @($VideoPath, $RecoveryVideo) | Where-Object { $_ } | Sort-Object -Unique) {
+            $VideoLockPath = $Path + '.cojvr.lock'
+            Assert-PublicVideoPath $VideoLockPath
+            $VideoLocks += [IO.File]::Open($VideoLockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+            [void](Read-PublicVideoOwner $Path $Game)
+        }
+        Assert-CojvrNoReparse $LockPath
+        $Lock = [IO.File]::Open($LockPath, 'OpenOrCreate', 'ReadWrite', 'None')
         # Another launcher may have updated or removed the owner after preflight.
         # Use only the state read under the lease for decisions and recovery.
         $State = Assert-CojvrPublicOwnership $Game
+        if ((Get-PublicVideoRecoveryPath $Game $State $VideoSettingsPath) -ne $RecoveryVideo) {
+            throw 'The video recovery destination changed concurrently. Retry the operation.'
+        }
         Assert-GameClosed
-        . (Join-Path $PSScriptRoot 'tools/coj_video_profile.ps1')
+        if ($RecoveryVideo) {
+            $BaselinePath = Join-Path $Game '.cojvr-public-video.json'
+            $Owner = Read-PublicVideoOwner $RecoveryVideo $Game
+            $OriginalHash = if (Test-Path -LiteralPath $BaselinePath -PathType Leaf) {
+                (Get-Content -LiteralPath $BaselinePath -Encoding UTF8 -Raw | ConvertFrom-Json).originalSha256
+            } elseif ($null -ne $Owner) { $Owner.originalSha256 }
+            else { (Get-FileHash -LiteralPath $RecoveryVideo -Algorithm SHA256).Hash }
+            Set-PublicVideoOwner $RecoveryVideo $Game $OriginalHash
+        }
         if ($RequestedAction -eq 'Uninstall') {
-            if ($null -eq $State) { Write-Host 'Public mod is not installed.'; return }
-            Restore-PublicInstall $Game $State
+            if ($null -eq $State -and -not $RecoveryVideo) {
+                Clear-PublicReloadRetry $Game
+                Write-Host 'Public mod is not installed.'
+                return
+            }
+            Restore-PublicInstall $Game $State $RecoveryVideo
+            Clear-PublicReloadRetry $Game
             Write-Host 'Original game files and video settings restored. VR preferences and local reports retained.'
             return
         }
@@ -438,8 +599,11 @@ function Invoke-PublicAction([string]$RequestedAction, [string]$Game, [bool]$Rel
             Start-PublicSession $Game $State
             return
         }
+        $Retry = Read-PublicReloadRetry $Game
         if (-not $ReloadSpecified) {
-            $Reload = if ($null -ne $State) { [bool]$State.manualReload } else { $true }
+            $Reload = if ($null -ne $State -and ($State.phase -eq 'installed' -or $null -eq $Retry)) {
+                [bool]$State.manualReload
+            } elseif ($null -ne $Retry) { $Retry.manualReload } else { $true }
         }
         if ($null -eq $State) {
             $ExactBuild = Assert-CojvrPublicGame $Game
@@ -447,18 +611,19 @@ function Invoke-PublicAction([string]$RequestedAction, [string]$Game, [bool]$Rel
             Assert-PublicStageIdentity $Game $State
             if ($State.phase -eq 'installed') { [void](Assert-CojvrPublicGame $Game -Installed) }
         }
-        $VideoPath = $VideoSettingsPath
-        if ([string]::IsNullOrWhiteSpace($VideoPath)) {
-            $VideoPath = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'call of juarez/out/Settings/Video.scr'
+        if ($VideoPath -ne $RecoveryVideo -and -not (Test-Path -LiteralPath $VideoPath -PathType Leaf)) {
+            throw 'Run the original game in D3D9 mode once to create Video.scr before installation.'
         }
-        if (-not (Test-Path -LiteralPath $VideoPath -PathType Leaf)) { throw 'Run the original game in D3D9 mode once to create Video.scr before installation.' }
-        Assert-CojvrNoReparse $VideoPath -AllowCloudFiles
         $Python = Join-Path $PSScriptRoot 'dependencies/python/python.exe'
         & $Python -B -c 'import zipfile, pathlib, inspect_java_bytecode, coj_manual_reload, coj_physical_punch'
         if ($LASTEXITCODE -ne 0) { throw 'Bundled Python/patcher self-check failed. Extract the complete release again.' }
         Install-PublicRuntime $Manifest
-        if ($null -ne $State) {
-            Restore-PublicInstall $Game $State
+        # Record the selected installed capability before removing the old
+        # install journal. This record carries no deployment authority.
+        $RetryPath = Join-Path $Game '.cojvr-public-retry.json'
+        Write-CoJVrVideoRecoveryJournal $RetryPath @{schemaVersion=1; manualReload=$Reload} -Create:($null -eq $Retry)
+        if ($null -ne $State -or $RecoveryVideo) {
+            Restore-PublicInstall $Game $State $RecoveryVideo
             $ExactBuild = Assert-CojvrPublicGame $Game
         }
         $IsGog = $ExactBuild.Edition -eq 'gog'
@@ -466,8 +631,10 @@ function Invoke-PublicAction([string]$RequestedAction, [string]$Game, [bool]$Rel
         if ($IsGog) { Write-Host 'GOG compatibility is experimental and limited to this exact build.' }
         if (Test-Path -LiteralPath (Join-Path $Game 'd3d9.dll')) { throw 'Another d3d9.dll mod is installed. Remove it with its own installer first.' }
         $Build = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'payload/d3d9_native_stereo.build-manifest.json') -Raw | ConvertFrom-Json
+        $OriginalVideoHash = (Get-FileHash -LiteralPath $VideoPath -Algorithm SHA256).Hash
+        Set-PublicVideoOwner $VideoPath $Game $OriginalVideoHash
         $InstallId = [guid]::NewGuid().ToString('N')
-        $State = [ordered]@{ schemaVersion=1;manifestType='cojvr-public-install';installId=$InstallId;runId=('public-' + $InstallId);version=$Manifest.version;sourceCommit=$Manifest.sourceCommit;buildManifestId=$Build.manifestId;phase='installing';manualReload=$Reload }
+        $State = [ordered]@{ schemaVersion=1;manifestType='cojvr-public-install';installId=$InstallId;runId=('public-' + $InstallId);version=$Manifest.version;sourceCommit=$Manifest.sourceCommit;buildManifestId=$Build.manifestId;phase='installing';manualReload=$Reload;videoPath=$VideoPath }
         Write-CojvrPublicJson (Join-Path $Game '.cojvr-public-install.json') $State
         try {
             & (Join-Path $PSScriptRoot 'tools/stage_d3d9_proxy.ps1') -GameDirectory $Game `
@@ -476,7 +643,7 @@ function Invoke-PublicAction([string]$RequestedAction, [string]$Game, [bool]$Rel
                 -RunId $State.runId -PythonExecutable $Python -IndependentHands -LargeAddressAware -ManualReload:$Reload -ExperimentalGog:$IsGog
             & (Join-Path $PSScriptRoot 'tools/set_hmd_camera_control.ps1') -GameDirectory $Game -Mode enable
             & (Join-Path $PSScriptRoot 'tools/set_hmd_camera_control.ps1') -GameDirectory $Game -Mode body-enable
-            [void](Apply-CoJVrVideoProfile -VideoPath $VideoPath -StatePath (Join-Path $Game '.cojvr-public-video.json') -BackupPath (Join-Path $Game '.cojvr-public-video.backup'))
+            [void](Apply-CoJVrVideoProfile -VideoPath $VideoPath -StatePath (Join-Path $Game '.cojvr-public-video.json') -BackupPath (Join-Path $Game '.cojvr-public-video.backup') -ExpectedOriginalSha256 $OriginalVideoHash)
             $RunPath=Join-Path $Game '.cojvr-run.json'
             $Run=Get-Content -LiteralPath $RunPath -Raw | ConvertFrom-Json
             Update-PublicSessionVideo $Game $Run
@@ -485,15 +652,21 @@ function Invoke-PublicAction([string]$RequestedAction, [string]$Game, [bool]$Rel
             Write-CojvrPublicJson (Join-Path $Game '.cojvr-public-install.json') $State
         } catch {
             $Failure = $_.Exception.Message
-            try { Restore-PublicInstall $Game ([pscustomobject]$State) } catch {
+            try {
+                Restore-PublicInstall $Game ([pscustomobject]$State) $VideoPath
+            } catch {
                 throw "Installation failed: $Failure Restoration requires attention: $($_.Exception.Message). Keep all backups and rerun Uninstall."
             }
             throw "Installation failed; original game restored: $Failure"
         }
+        Clear-PublicReloadRetry $Game
         Write-Host "Installed $($Manifest.version). Keep SteamVR running and launch Call of Juarez in D3D9 mode manually."
         Write-Host "VR gameplay: tracked head/body, independent hands and physical melee. Manual reload: $Reload."
         Write-Host 'Use Prepare session before each subsequent play session for a fresh report identity. Campaign completion and other controllers remain experimental.'
-    } finally { $Lock.Dispose() }
+    } finally {
+        if ($null -ne $Lock) { $Lock.Dispose() }
+        foreach ($VideoLock in $VideoLocks) { $VideoLock.Dispose() }
+    }
 }
 
 try {

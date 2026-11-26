@@ -1862,14 +1862,41 @@ Files provider reparse tags; junctions, symlinks and unknown tags still reject,
 including ancestors of missing destinations and journaled recovery targets.
 Game/package/backup paths retain the strict rule. This is host-tested path
 compatibility, not physical OneDrive synchronization acceptance.
+
+The public launcher leases each affected `Video.scr` using an exclusive adjacent
+`.cojvr.lock` file. It acquires video leases in path order before the game
+directory lease, and rechecks the recovery target under both. The persistent
+`.cojvr-owner.json` contains the absolute game directory and the original video
+SHA-256. Install claims it before deployment and keeps it through session
+preparation and update recovery. A different game can use a different video
+file concurrently. Owner cleanup requires the original video hash. An abandoned
+record can be replaced only if the original bytes match and the owner directory
+is accessible with no install, stage or video recovery state. The empty lock file
+stays in place for subsequent runs. Hard-linked targets and short leaf aliases
+are refused because they can bypass path-keyed ownership. Legacy launchers do not
+participate in video ownership. Recover or update any existing legacy install
+before adding another installation that uses the same settings.
+
+Video recovery publishes the pending phase of its schema-1 journal before
+copying the backup. It flushes the copy and publishes it atomically before
+admitting video writes. Pending recovery only cleans up when the current file
+still matches the recorded original. A partial, mismatched or ambiguous copy
+stays available for recovery. A legacy backup with no journal requires an
+explicit known target with byte-identical contents. Session video restores to
+the install baseline first, then deployment and baseline recovery proceed.
 Manual reload retains its On/Off installation capability and a separate persisted
 Options > Game intent. The runtime selector and safe active-ownership cancellation
 have host coverage; live switching, recovery and native widget readability remain
-separate physical gates.
+separate physical gates. An independent game-local retry record retains the
+launcher choice across a failed update and clean rollback. It carries no
+installation ownership and clears after a successful install or uninstall.
 Theater stays the cinematic default; the rejected
 independent eye RT prototype and investigation probes remain off. Community
 reports use a bounded text
-allowlist and redact common local paths; they are inspected and shared manually.
+allowlist, record omissions and truncation, and include the matching startup
+identity when it is available in the bounded scan. They redact common local
+paths and the persisted recovery target. The player inspects and shares reports
+manually.
 They do not replace canonical `vr_test.ps1 prepare`/`finish` acceptance evidence.
 The GitHub release workflow produces an unpublished draft in the requested
 stable or pre-alpha channel. The stable release requires the campaign and
