@@ -514,7 +514,7 @@ function Invoke-PublicAction([string]$RequestedAction, [string]$Game, [bool]$Rel
     if ($RequestedAction -eq 'Verify') { Write-Host "Package $($Manifest.version): all files verified."; return }
     if ($RequestedAction -eq 'Diagnose') {
         $Reports = Join-Path $env:LOCALAPPDATA 'CoJVR/Reports'
-        $Zip = New-CojvrPublicReport -GameDirectory $Game -OutputDirectory $Reports -Version $Manifest.version
+        $Zip = New-CojvrPublicReport -GameDirectory $Game -OutputDirectory $Reports -Version $Manifest.version -SourceCommit $Manifest.sourceCommit
         Write-Host "Report saved locally: $Zip"
         Write-Host 'Inspect it for private information, then attach manually to a GitHub issue with your chapter, visor/controllers and reproduction steps.'
         return
@@ -527,10 +527,10 @@ function Invoke-PublicAction([string]$RequestedAction, [string]$Game, [bool]$Rel
         Write-Host "Next session resolution: $($Selected.profile)$Extent"
         Write-Host 'Changes to this saved choice require Install/update or 6 - Prepare session with the game closed.'
         Show-PublicResolutionStatus $Game $State
-        Write-Host "Package: $($Manifest.version)"
+        Write-Host "Package: $($Manifest.version); source: $($Manifest.sourceCommit)"
         Write-Host "Game: $Game"
         if ($null -eq $State) { Write-Host 'Public mod is not installed.' } else {
-            Write-Host "Installed: $($State.version); phase: $($State.phase); manual reload: $($State.manualReload)"
+            Write-Host "Installed: $($State.version); source: $($State.sourceCommit); phase: $($State.phase); manual reload: $($State.manualReload)"
         }
         return
     }

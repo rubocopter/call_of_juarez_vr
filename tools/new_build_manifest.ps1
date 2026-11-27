@@ -10,6 +10,7 @@ param(
     [string]$ProxyPath = "",
     [string]$OpenVrDllPath = "",
     [string]$OutputPath = "",
+    [switch]$PublicRelease,
     [switch]$AllowDirty
 )
 
@@ -161,6 +162,63 @@ $ArtifactIdentity = @($Artifacts | ForEach-Object {
     }
 })
 
+$BuildIdentity = [ordered]@{
+    configuration = $Configuration
+    platform = "Win32"
+    configurePreset = "win32-debug"
+    diagnosticMode = $DiagnosticMode
+}
+$RebuildCommands = @(
+    "tools/bootstrap_openvr.ps1",
+    "tools/bootstrap_openxr.ps1",
+    "cmake --preset win32-debug",
+    "cmake --build --preset $($Configuration.ToLowerInvariant())"
+)
+if ($PublicRelease) {
+    if ($Configuration -ne 'Release' -or $DiagnosticMode -ne 'd3d9_native_stereo') {
+        throw 'Public release provenance requires Release/native stereo.'
+    }
+    $LinkFlags = '/INCREMENTAL:NO /DEBUG /OPT:REF /OPT:ICF /PDBALTPATH:%_PDB%'
+    $ExpectedCache = [ordered]@{
+        CMAKE_GENERATOR = 'Visual Studio 17 2022'
+        CMAKE_GENERATOR_PLATFORM = 'Win32'
+        CMAKE_HOME_DIRECTORY = $RepositoryRoot.Replace('\', '/')
+        COJVR_BUILD_TESTS = 'ON'
+        COJVR_ENABLE_OPENVR = 'ON'
+        COJVR_ENABLE_OPENXR = 'OFF'
+        CMAKE_SHARED_LINKER_FLAGS_RELEASE = $LinkFlags
+    }
+    $BuildDirectory = Split-Path -Parent (Split-Path -Parent $ProxyPath)
+    $CachePath = Join-Path $BuildDirectory 'CMakeCache.txt'
+    $Cache = @{}
+    foreach ($Line in (Get-Content -LiteralPath $CachePath)) {
+        if ($Line -match '^([A-Z0-9_]+):[^=]+=(.*)$' -and $ExpectedCache.Contains($Matches[1])) {
+            $Key = $Matches[1]
+            if ($Cache.ContainsKey($Key)) { throw "Duplicate public build cache entry: $Key" }
+            $Cache[$Key] = $Matches[2]
+        }
+    }
+    foreach ($Key in $ExpectedCache.Keys) {
+        if (-not $Cache.ContainsKey($Key) -or $Cache[$Key] -cne $ExpectedCache[$Key]) {
+            throw "Public build cache does not match the release recipe: $Key"
+        }
+    }
+    $BuildIdentity.configurePreset = $null
+    $BuildIdentity['cmake'] = [ordered]@{
+        generator = $Cache.CMAKE_GENERATOR
+        enableOpenVr = $true
+        enableOpenXr = $false
+        buildTests = $true
+        sharedLinkerFlagsRelease = $LinkFlags
+    }
+    $RebuildCommands = @(
+        'tools/bootstrap_openvr.ps1',
+        ('cmake -S . -B build/win32-public-release -G "Visual Studio 17 2022" -A Win32 -DCOJVR_BUILD_TESTS=ON -DCOJVR_ENABLE_OPENVR=ON -DCOJVR_ENABLE_OPENXR=OFF "-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=' + $LinkFlags + '"'),
+        'cmake --build build/win32-public-release --config Release --parallel',
+        'ctest --test-dir build/win32-public-release -C Release --output-on-failure'
+    )
+}
+
 $Identity = [ordered]@{
     schemaVersion = 1
     manifestType = "cojvr-build"
@@ -174,21 +232,11 @@ $Identity = [ordered]@{
         trackedDiffSha256 = Get-TextSha256 $DiffText
         untrackedFiles = @($Untracked)
     }
-    build = [ordered]@{
-        configuration = $Configuration
-        platform = "Win32"
-        configurePreset = "win32-debug"
-        diagnosticMode = $DiagnosticMode
-    }
+    build = $BuildIdentity
     openVrInputManifest = $OpenVrInputManifest
     artifacts = @($ArtifactIdentity)
     rebuild = [ordered]@{
-        commands = @(
-            "tools/bootstrap_openvr.ps1",
-            "tools/bootstrap_openxr.ps1",
-            "cmake --preset win32-debug",
-            "cmake --build --preset $($Configuration.ToLowerInvariant())"
-        )
+        commands = $RebuildCommands
     }
 }
 $IdentityJson = $Identity | ConvertTo-Json -Depth 10 -Compress

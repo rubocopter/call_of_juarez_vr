@@ -58,7 +58,7 @@ if (-not $SkipBuild) {
     if ($LASTEXITCODE -ne 0) { throw 'Release host tests failed.' }
     & (Join-Path $PSScriptRoot 'new_build_manifest.ps1') -RepositoryRoot $RepositoryRoot `
         -Configuration Release -DiagnosticMode d3d9_native_stereo -ProxyPath $ProxyPath `
-        -OutputPath $BuildManifestPath -AllowDirty:$AllowDirty
+        -OutputPath $BuildManifestPath -PublicRelease -AllowDirty:$AllowDirty
 }
 # SkipBuild consumes existing provenance; it must never relabel stale output as HEAD.
 $BuildManifest = Get-Content -LiteralPath $BuildManifestPath -Raw | ConvertFrom-Json

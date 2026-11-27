@@ -7,13 +7,13 @@ body:
       value: |
         Brief observations are welcome, including successful tests. Please distinguish startup/menu access from gameplay and name the scenes you tried. A report does not establish headset or campaign support.
 
-        Logs are optional. CoJ-VR.cmd > 3 — Diagnostics creates a local report. Inspect it and remove private information before sharing it manually. There is no automatic upload or remote telemetry. Do not share unreviewed saves or memory dumps.
+        Logs are optional. In CoJ-VR.cmd, select Save diagnostics (Diagnostics in the console menu) to create a local report. Inspect it and remove private information before sharing it manually. There is no automatic upload or remote telemetry. Do not share unreviewed saves or memory dumps.
   - type: input
     id: version
     attributes:
       label: Package version
-      description: Full downloaded version, or commit and local changes for a source build. Development fixes may not be in the published ZIP.
-      placeholder: v0.1.0-prealpha.2
+      description: Full downloaded version and source commit from Installation status (Status in the console menu). Include the recorded installed version and commit if different. For a source build, include the commit and local changes.
+      placeholder: Version and source commit
     validations:
       required: true
   - type: textarea

@@ -17,7 +17,7 @@ function New-Package {
     New-Item -ItemType Directory -Path $Package | Out-Null
     $Names = @('cojvr.ps1','cojvr-gui.ps1','release_common.ps1','CoJ-VR.cmd',
         'payload/d3d9_native_stereo.dll','payload/openvr_api.dll',
-        'payload/d3d9_native_stereo.build-manifest.json','payload/cojvr_openvr_input/actions.json',
+        'payload/cojvr_openvr_input/actions.json','payload/cojvr_openvr_input/bindings/psvr2_sense.json',
         'dependencies/python/python.exe','dependencies/vc_redist.x86.exe',
         'tools/stage_d3d9_proxy.ps1','tools/unstage_d3d9_proxy.ps1',
         'tools/coj_executable_identity.ps1','tools/deployment_transaction.ps1','tools/coj_video_profile.ps1','tools/set_hmd_camera_control.ps1',
@@ -29,6 +29,25 @@ function New-Package {
         [IO.File]::WriteAllText($Path, 'fixture-' + $Name)
         @{path=$Name;sha256=(Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash;size=(Get-Item -LiteralPath $Path).Length}
     })
+    $Roles = @{'payload/d3d9_native_stereo.dll'='proxy';'payload/openvr_api.dll'='openvr_runtime';
+        'payload/cojvr_openvr_input/actions.json'='openvr_action_manifest';'payload/cojvr_openvr_input/bindings/psvr2_sense.json'='openvr_binding_psvr2_sense';
+        'tools/cojvr_openvr_resolution_query.exe'='resolution_helper';'tools/cojvr_d3d9_resolution_limits.exe'='resolution_helper'}
+    $Artifacts = @(foreach ($File in $Files) {
+        if ($Roles.ContainsKey($File.path)) {
+            @{role=$Roles[$File.path];fileName=$File.path.Substring($File.path.IndexOf('/')+1);sha256=$File.sha256;size=$File.size}
+        }
+    })
+    $BuildName = 'payload/d3d9_native_stereo.build-manifest.json'
+    $BuildPath = Join-Path $Package $BuildName
+    $InputFiles = @(foreach ($Artifact in $Artifacts) {
+        if ($Artifact.fileName.StartsWith('cojvr_openvr_input/')) {
+            @{path=$Artifact.fileName.Substring('cojvr_openvr_input/'.Length);sha256=$Artifact.sha256}
+        }
+    })
+    Write-CojvrPublicJson $BuildPath @{schemaVersion=1;manifestType='cojvr-build';manifestId=('b'*64);
+        source=@{headCommit=('a'*40)};build=@{configuration='Release';platform='Win32';diagnosticMode='d3d9_native_stereo'};
+        artifacts=$Artifacts;openVrInputManifest=@{schemaVersion=1;files=$InputFiles}}
+    $Files += @{path=$BuildName;sha256=(Get-FileHash -LiteralPath $BuildPath -Algorithm SHA256).Hash;size=(Get-Item -LiteralPath $BuildPath).Length}
     $Manifest = @{schemaVersion=1;manifestType='cojvr-release';version='0.1.0-prealpha.1';sourceCommit=('a'*40);files=$Files}
     Write-CojvrPublicJson (Join-Path $Package 'release-manifest.json') $Manifest
     return $Package
@@ -50,7 +69,56 @@ try {
         Assert-Rejects { Read-CojvrRelease $Package } "Invalid package version accepted: $Version"
     }
     $Manifest.version = '1.0.0'
+    $InvalidCommits = @((('a'*40)+"`n"), $true, ,@(('a'*40),('b'*40)))
+    foreach ($Commit in $InvalidCommits) {
+        $Manifest.sourceCommit = $Commit
+        Write-CojvrPublicJson $ManifestPath $Manifest
+        Assert-Rejects { Read-CojvrRelease $Package } 'Non-scalar or malformed package source commit accepted.'
+    }
+    $Manifest.sourceCommit = 'a'*40
     Write-CojvrPublicJson $ManifestPath $Manifest
+    $Manifest.sourceCommit = 'c'*40
+    Write-CojvrPublicJson $ManifestPath $Manifest
+    Assert-Rejects { Read-CojvrRelease $Package } 'Package and portable build source revisions disagree.'
+    $Manifest.sourceCommit = 'a'*40
+    Write-CojvrPublicJson $ManifestPath $Manifest
+    $BuildPath = Join-Path $Package 'payload/d3d9_native_stereo.build-manifest.json'
+    $BuildText = [IO.File]::ReadAllText($BuildPath)
+    $BuildEntry = $Manifest.files | Where-Object { $_.path -eq 'payload/d3d9_native_stereo.build-manifest.json' }
+    foreach ($InvalidBuild in @('malformed-json','invalid-id','array-id','array-commit','debug','x64','wrong-mode',
+        'missing-proxy','wrong-hash','wrong-size','wrong-role','duplicate-artifact','traversal-artifact','missing-input',
+        'input-inventory-hash','input-inventory-missing','input-inventory-duplicate')) {
+        $Build = $BuildText | ConvertFrom-Json
+        switch ($InvalidBuild) {
+            'invalid-id' { $Build.manifestId = 'invalid' }
+            'array-id' { $Build.manifestId = @(('b'*64),('c'*64)) }
+            'array-commit' { $Build.source.headCommit = @(('a'*40),('c'*40)) }
+            'debug' { $Build.build.configuration = 'Debug' }
+            'x64' { $Build.build.platform = 'x64' }
+            'wrong-mode' { $Build.build.diagnosticMode = 'd3d9_camera_probe' }
+            'missing-proxy' { $Build.artifacts = @($Build.artifacts | Where-Object { $_.role -ne 'proxy' }) }
+            'wrong-hash' { ($Build.artifacts | Where-Object { $_.role -eq 'proxy' }).sha256 = 'f'*64 }
+            'wrong-size' { ($Build.artifacts | Where-Object { $_.role -eq 'proxy' }).size = 1 }
+            'wrong-role' { ($Build.artifacts | Where-Object { $_.role -eq 'proxy' }).role = 'openvr_runtime' }
+            'duplicate-artifact' { $Build.artifacts += $Build.artifacts[0] }
+            'traversal-artifact' { ($Build.artifacts | Where-Object { $_.role -eq 'proxy' }).fileName = '../d3d9_native_stereo.dll' }
+            'missing-input' { $Build.artifacts = @($Build.artifacts | Where-Object { $_.role -ne 'openvr_binding_psvr2_sense' }) }
+            'input-inventory-hash' { $Build.openVrInputManifest.files[0].sha256 = 'f'*64 }
+            'input-inventory-missing' { $Build.openVrInputManifest.files = @($Build.openVrInputManifest.files | Where-Object { $_.path -eq 'actions.json' }) }
+            'input-inventory-duplicate' { $Build.openVrInputManifest.files += $Build.openVrInputManifest.files[0] }
+        }
+        if ($InvalidBuild -eq 'malformed-json') { [IO.File]::WriteAllText($BuildPath, 'not json') }
+        else { Write-CojvrPublicJson $BuildPath $Build }
+        $BuildEntry.sha256 = (Get-FileHash -LiteralPath $BuildPath -Algorithm SHA256).Hash
+        $BuildEntry.size = (Get-Item -LiteralPath $BuildPath).Length
+        Write-CojvrPublicJson $ManifestPath $Manifest
+        Assert-Rejects { Read-CojvrRelease $Package } "Invalid portable build admitted: $InvalidBuild"
+    }
+    [IO.File]::WriteAllText($BuildPath, $BuildText, [Text.UTF8Encoding]::new($false))
+    $BuildEntry.sha256 = (Get-FileHash -LiteralPath $BuildPath -Algorithm SHA256).Hash
+    $BuildEntry.size = (Get-Item -LiteralPath $BuildPath).Length
+    Write-CojvrPublicJson $ManifestPath $Manifest
+    Assert-True ((Read-CojvrRelease $Package).sourceCommit -ceq ('a'*40)) 'Valid portable build rejected after restoring its identity.'
     [IO.File]::AppendAllText((Join-Path $Package 'payload/openvr_api.dll'), 'tampered')
     Assert-Rejects { Read-CojvrRelease $Package } 'Tampered runtime accepted.'
     $Package = New-Package
@@ -86,6 +154,28 @@ try {
         Write-CojvrPublicJson $RecoveryPath $RecoveryState
         Assert-Rejects { Assert-CojvrPublicOwnership $Game } "Invalid installed version accepted: $Version"
     }
+    $RecoveryState.version = '1.0.0'
+    foreach ($Commit in $InvalidCommits) {
+        $RecoveryState.sourceCommit = $Commit
+        Write-CojvrPublicJson $RecoveryPath $RecoveryState
+        Assert-Rejects { Assert-CojvrPublicOwnership $Game } 'Non-scalar or malformed installed source commit accepted.'
+    }
+    $RecoveryState.sourceCommit = 'c'*40
+    foreach ($BuildIdentity in @((('b'*64)+"`n"), $true, ,@(('b'*64),('d'*64)))) {
+        $RecoveryState.buildManifestId = $BuildIdentity
+        Write-CojvrPublicJson $RecoveryPath $RecoveryState
+        Assert-Rejects { Assert-CojvrPublicOwnership $Game } 'Non-scalar or malformed installed build identity accepted.'
+    }
+    $RecoveryState.buildManifestId = 'b'*64
+    foreach ($Field in @('installId','runId','pendingRunId')) {
+        $ValidIdentity = $RecoveryState[$Field]
+        foreach ($InvalidIdentity in @(($ValidIdentity+"`n"), $true, ,@($ValidIdentity,$ValidIdentity))) {
+            $RecoveryState[$Field] = $InvalidIdentity
+            Write-CojvrPublicJson $RecoveryPath $RecoveryState
+            Assert-Rejects { Assert-CojvrPublicOwnership $Game } "Non-scalar or malformed recovery $Field accepted."
+        }
+        $RecoveryState[$Field] = $ValidIdentity
+    }
     Remove-Item -LiteralPath $RecoveryPath
     [IO.File]::WriteAllText((Join-Path $Game '.cojvr-d3d9-stage.json'), '{}')
     Assert-Rejects { Assert-CojvrPublicOwnership $Game } 'Foreign development staging accepted.'
@@ -106,7 +196,8 @@ try {
     $ReportRunPath = Join-Path $ReportGame '.cojvr-run.json'
     [IO.File]::WriteAllText($ReportRunPath, '{"runId":"report-run","buildManifestId":"report-build"}')
     Write-CojvrPublicJson (Join-Path $ReportGame '.cojvr-public-install.json') @{
-        videoPath='D:\redirected-private\Video.scr'; manualReload=$false
+        videoPath='D:\redirected-private\Video.scr'; manualReload=$false;
+        version='0.1.0-prealpha.7';sourceCommit=('c'*40);buildManifestId=('b'*64)
     }
     [IO.File]::WriteAllText((Join-Path $ReportGame 'cojvr-render-fault-123.txt'), "run_id=report-run`nbuild_manifest_id=report-build`n")
     [IO.File]::WriteAllText((Join-Path $ReportGame 'cojvr-render-fault-999.txt'), "run_id=stale-run`nbuild_manifest_id=report-build`n")
@@ -128,7 +219,7 @@ try {
                 & $OriginalPathCheck $Path -AllowCloudFiles:$AllowCloudFiles
                 if ($Path -eq $VanishingFault) { [IO.File]::Delete($Path) }
             }
-            New-CojvrPublicReport -GameDirectory $ReportGame -OutputDirectory $Reports -Version 'test'
+            New-CojvrPublicReport -GameDirectory $ReportGame -OutputDirectory $Reports -Version '1.0.0' -SourceCommit ('a'*40)
         }
     } finally {
         $Lease.Dispose()
@@ -148,6 +239,9 @@ try {
             $Install.manualReload -eq $false) 'Report exposed the redirected video path or removed the installed choice.'
         Assert-True ($Info.headsetAcceptance -ceq 'not_evaluated' -and $Info.run.runId -ceq 'report-run' -and
             $Info.run.buildManifestId -ceq 'report-build' -and $Info.run.start.pid -eq 123) 'Report lost the matching native startup identity.'
+        Assert-True ($Info.releaseVersion -ceq '1.0.0' -and $Info.launcherSourceCommit -ceq ('a'*40) -and
+            $Info.installed.version -ceq '0.1.0-prealpha.7' -and $Info.installed.sourceCommit -ceq ('c'*40) -and
+            $Info.installed.buildManifestId -ceq ('b'*64)) 'Report did not distinguish launcher and recorded installation revisions.'
         $Attachments = $Info.attachments
         Assert-True ($Attachments.'callstack.txt'.reason -ceq 'unreadable' -and
             $Attachments.'cojvr-render-fault-777.txt'.reason -ceq 'missing' -and
@@ -231,6 +325,15 @@ try {
     }
     Reset-StatusFixture
     $Output=Invoke-StatusFixture
+    Assert-True ($Output -match ('Package: 1\.0\.0; source: '+('a'*40)) -and
+        $Output -match ('Installed: 0\.1\.0-prealpha\.1; source: '+('c'*40))) 'Status did not identify both launcher and installation revisions.'
+    $StatusState.version='1.0.0'
+    Reset-StatusFixture
+    $Output=Invoke-StatusFixture
+    Assert-True ($Output -match ('Package: 1\.0\.0; source: '+('a'*40)) -and
+        $Output -match ('Installed: 1\.0\.0; source: '+('c'*40))) 'Status confused distinct commits with the same version.'
+    $StatusState.version='0.1.0-prealpha.1'
+    Reset-StatusFixture
     Assert-True ($Output -match 'configured startup request 1280x720' -and $Output -match 'texture.*dimension.*limit') 'Status omitted the latest preserved preparation outcome'
     Assert-True ($Output -match 'raster.*not observed') 'Status implied native raster execution'
     # A new saved Manual choice is next-session intent, not the prepared size.

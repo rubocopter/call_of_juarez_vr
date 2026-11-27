@@ -123,7 +123,7 @@ function Read-CojvrRelease([string]$PackageRoot) {
     $Manifest = Get-Content -LiteralPath (Join-Path $Root 'release-manifest.json') -Raw | ConvertFrom-Json
     if ($Manifest.schemaVersion -ne 1 -or $Manifest.manifestType -ne 'cojvr-release' -or
         -not (Test-CojvrReleaseVersion $Manifest.version) -or
-        $Manifest.sourceCommit -notmatch '^[a-fA-F0-9]{40}$' -or @($Manifest.files).Count -lt 1) {
+        $Manifest.sourceCommit -isnot [string] -or $Manifest.sourceCommit -cnotmatch '\A[a-fA-F0-9]{40}\z' -or @($Manifest.files).Count -lt 1) {
         throw 'Unsupported release manifest.'
     }
     $Seen = @{}
@@ -134,7 +134,7 @@ function Read-CojvrRelease([string]$PackageRoot) {
             $Relative -eq 'release-manifest.json' -or $Seen.ContainsKey($Relative)) {
             throw "Invalid or duplicated release path '$Relative'."
         }
-        $Seen[$Relative] = $true
+        $Seen[$Relative] = $Entry
         $File = Join-Path $Root $Relative
         if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { throw "Missing packaged file '$Relative'. Extract the complete ZIP again." }
         Assert-CojvrNoReparse $File
@@ -163,6 +163,75 @@ function Read-CojvrRelease([string]$PackageRoot) {
             }
         }
     }
+    # The installer records both identities in its recovery journal. Reject
+    # disagreements before any existing installation or runtime is changed.
+    $BuildPath = Join-Path $Root 'payload/d3d9_native_stereo.build-manifest.json'
+    try { $Build = Get-Content -LiteralPath $BuildPath -Raw | ConvertFrom-Json -ErrorAction Stop }
+    catch { throw 'Invalid portable build manifest. Extract the complete release again.' }
+    if (($Build.schemaVersion -isnot [int] -and $Build.schemaVersion -isnot [long]) -or $Build.schemaVersion -ne 1 -or
+        $Build.manifestType -isnot [string] -or $Build.manifestType -cne 'cojvr-build' -or
+        $Build.manifestId -isnot [string] -or $Build.manifestId -cnotmatch '\A[A-Fa-f0-9]{64}\z' -or
+        $Build.source.headCommit -isnot [string] -or $Build.source.headCommit -cnotmatch '\A[A-Fa-f0-9]{40}\z' -or
+        $Build.source.headCommit -ine $Manifest.sourceCommit -or
+        $Build.build.configuration -isnot [string] -or $Build.build.configuration -cne 'Release' -or
+        $Build.build.platform -isnot [string] -or $Build.build.platform -cne 'Win32' -or
+        $Build.build.diagnosticMode -isnot [string] -or $Build.build.diagnosticMode -cne 'd3d9_native_stereo') {
+        throw 'Portable build identity does not match the release manifest or the required Release/Win32 native stereo target.'
+    }
+    # Cross-check the portable artifact inventory against the already verified
+    # package inventory. Staging must not be the first to discover a bad build.
+    $ExpectedArtifacts = @{
+        'd3d9_native_stereo.dll'='proxy'; 'openvr_api.dll'='openvr_runtime'
+        'cojvr_openvr_resolution_query.exe'='resolution_helper'; 'cojvr_d3d9_resolution_limits.exe'='resolution_helper'
+        'cojvr_openvr_input/actions.json'='openvr_action_manifest'
+        'cojvr_openvr_input/bindings/psvr2_sense.json'='openvr_binding_psvr2_sense'
+    }
+    foreach ($Relative in $Seen.Keys) {
+        if ($Relative -like 'payload/cojvr_openvr_input/*') {
+            $Name = $Relative.Substring('payload/'.Length)
+            if ($Name -cne 'cojvr_openvr_input/actions.json' -and
+                $Name -cnotmatch '\Acojvr_openvr_input/bindings/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.json\z') {
+                throw 'Invalid packaged OpenVR input artifact path.'
+            }
+            if (-not $ExpectedArtifacts.ContainsKey($Name)) { $ExpectedArtifacts[$Name] = 'openvr_binding' }
+        }
+    }
+    $MatchedArtifacts = @{}
+    foreach ($Artifact in $Build.artifacts) {
+        $Name = $Artifact.fileName
+        if ($Name -isnot [string] -or -not $ExpectedArtifacts.ContainsKey($Name) -or
+            $MatchedArtifacts.ContainsKey($Name) -or $Artifact.role -isnot [string] -or
+            $Artifact.role -cne $ExpectedArtifacts[$Name]) { throw 'Invalid or duplicated portable build artifact.' }
+        $Relative = if ($Artifact.role -eq 'resolution_helper') { 'tools/' + $Name } else { 'payload/' + $Name }
+        if (-not $Seen.ContainsKey($Relative) -or $Artifact.sha256 -isnot [string] -or
+            $Artifact.sha256 -cnotmatch '\A[A-Fa-f0-9]{64}\z' -or $Artifact.sha256 -ine $Seen[$Relative].sha256 -or
+            ($Artifact.size -isnot [int] -and $Artifact.size -isnot [long]) -or $Artifact.size -ne $Seen[$Relative].size) {
+            throw "Portable build artifact '$Relative' differs from the verified release inventory."
+        }
+        $MatchedArtifacts[$Name] = $true
+    }
+    if ($MatchedArtifacts.Count -ne $ExpectedArtifacts.Count) { throw 'Portable build artifact inventory is incomplete.' }
+    # Older build manifests may omit the separate input inventory. When present,
+    # it must describe exactly the same files as the verified native artifacts.
+    if ($Build.PSObject.Properties['openVrInputManifest']) {
+        $InputInventory = $Build.openVrInputManifest
+        $ExpectedInputs = @($ExpectedArtifacts.Keys | Where-Object { $_ -like 'cojvr_openvr_input/*' })
+        if ($null -eq $InputInventory -or
+            ($InputInventory.schemaVersion -isnot [int] -and $InputInventory.schemaVersion -isnot [long]) -or
+            $InputInventory.schemaVersion -ne 1 -or @($InputInventory.files).Count -ne $ExpectedInputs.Count) {
+            throw 'Invalid or incomplete portable OpenVR input inventory.'
+        }
+        $MatchedInputs = @{}
+        foreach ($InputFile in $InputInventory.files) {
+            $Name = 'cojvr_openvr_input/' + $InputFile.path
+            if ($InputFile.path -isnot [string] -or $Name -cnotin $ExpectedInputs -or $MatchedInputs.ContainsKey($Name) -or
+                $InputFile.sha256 -isnot [string] -or $InputFile.sha256 -cnotmatch '\A[A-Fa-f0-9]{64}\z' -or
+                $InputFile.sha256 -ine $Seen['payload/' + $Name].sha256) {
+                throw 'Portable OpenVR input inventory differs from the verified release inventory.'
+            }
+            $MatchedInputs[$Name] = $true
+        }
+    }
     return $Manifest
 }
 function Assert-CojvrPublicOwnership([string]$GameDirectory) {
@@ -178,11 +247,13 @@ function Assert-CojvrPublicOwnership([string]$GameDirectory) {
         Assert-CojvrNoReparse $Path
         $State = Get-Content -LiteralPath $Path -Encoding UTF8 -Raw | ConvertFrom-Json
         if ($State.schemaVersion -ne 1 -or $State.manifestType -ne 'cojvr-public-install' -or
-            $State.installId -notmatch '^[a-f0-9]{32}$' -or $State.buildManifestId -notmatch '^[A-Fa-f0-9]{64}$' -or
-            $State.sourceCommit -notmatch '^[A-Fa-f0-9]{40}$' -or $State.phase -notin @('installing','installed') -or
+            $State.installId -isnot [string] -or $State.installId -cnotmatch '\A[A-Fa-f0-9]{32}\z' -or
+            $State.buildManifestId -isnot [string] -or $State.buildManifestId -cnotmatch '\A[A-Fa-f0-9]{64}\z' -or
+            $State.sourceCommit -isnot [string] -or $State.sourceCommit -cnotmatch '\A[A-Fa-f0-9]{40}\z' -or $State.phase -notin @('installing','installed') -or
             -not (Test-CojvrReleaseVersion $State.version) -or
-            $State.runId -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$' -or
-            ($State.PSObject.Properties['pendingRunId'] -and $State.pendingRunId -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$')) { throw 'Invalid public installation recovery state. Preserve backups.' }
+            $State.runId -isnot [string] -or $State.runId -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._-]*\z' -or
+            ($State.PSObject.Properties['pendingRunId'] -and ($State.pendingRunId -isnot [string] -or
+                $State.pendingRunId -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._-]*\z'))) { throw 'Invalid public installation recovery state. Preserve backups.' }
         return $State
     }
     return $null
@@ -397,7 +468,7 @@ function Write-CojvrReportAttachment([hashtable]$Attachment, [string]$Destinatio
 }
 
 function New-CojvrPublicReport {
-    param([string]$GameDirectory, [string]$OutputDirectory, [string]$Version)
+    param([string]$GameDirectory, [string]$OutputDirectory, [string]$Version, [string]$SourceCommit)
     $GameDirectory = [IO.Path]::GetFullPath($GameDirectory)
     $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
     Assert-CojvrNoReparse $GameDirectory
@@ -414,6 +485,7 @@ function New-CojvrPublicReport {
             Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object Length -Descending
         $Attachments = [ordered]@{}
         $Run = $null
+        $InstalledIdentity = $null
         $Names = @('.cojvr-run.json','cojvr.log','callstack.txt','.cojvr-public-install.json','.cojvr-d3d9-stage.json','cojvr-native-stereo-summary.json')
         foreach ($SourceName in $Names) {
             $EntryName = $SourceName.TrimStart('.')
@@ -426,6 +498,12 @@ function New-CojvrPublicReport {
                 try {
                     if ($Attachment.truncated -or $Attachment.text -notmatch '^\s*\{') { throw 'Incomplete install journal.' }
                     $Install = ConvertFrom-Json -InputObject $Attachment.text -ErrorAction Stop
+                    if ($Install.PSObject.Properties['version'] -and $Install.PSObject.Properties['sourceCommit'] -and
+                        $Install.PSObject.Properties['buildManifestId'] -and (Test-CojvrReleaseVersion $Install.version) -and
+                        $Install.sourceCommit -is [string] -and $Install.sourceCommit -cmatch '\A[A-Fa-f0-9]{40}\z' -and
+                        $Install.buildManifestId -is [string] -and $Install.buildManifestId -cmatch '\A[A-Fa-f0-9]{64}\z') {
+                        $InstalledIdentity = @{version=$Install.version;sourceCommit=$Install.sourceCommit;buildManifestId=$Install.buildManifestId}
+                    }
                     $Install.PSObject.Properties.Remove('videoPath')
                     $Attachment.text = $Install | ConvertTo-Json -Depth 20
                 } catch {
@@ -452,7 +530,8 @@ function New-CojvrPublicReport {
             }
         }
         $Info = @{schemaVersion=1;releaseVersion=$Version;createdUtc=[DateTime]::UtcNow.ToString('o');osVersion=[Environment]::OSVersion.Version.ToString();is64BitOperatingSystem=[Environment]::Is64BitOperatingSystem;headsetAcceptance='not_evaluated';note='Community report, not canonical validation. Inspect text for private information before attaching manually.';
-            run=$Run;attachments=$Attachments}
+            launcherSourceCommit=$(if ($SourceCommit -cmatch '\A[A-Fa-f0-9]{40}\z') {$SourceCommit} else {$null});
+            installed=$InstalledIdentity;run=$Run;attachments=$Attachments}
         Write-CojvrPublicJson (Join-Path $Folder 'report.json') $Info
         try {
             Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop

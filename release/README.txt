@@ -395,8 +395,10 @@ data until uninstall has succeeded. Do not remove them to bypass an error.
 
 VERIFY / STATUS / DIAGNOSTICS / UNINSTALL
 
-Verify package checks package files without preparing a session. Installation
-status reads the current installed state; Save diagnostics creates a local ZIP;
+Verify package checks package files and the matching native build identity and
+artifact inventory without preparing a session. Installation
+status displays the package version and source commit alongside the recorded
+installation version and source commit. Save diagnostics creates a local ZIP;
 it does not upload it. Close the game before choosing Uninstall to restore
 the installation's original files. If restoration fails, preserve the backups,
 recovery data and error output, then generate diagnostics and report the issue.
@@ -484,7 +486,9 @@ REPORTING
 Inspect the local diagnostic report for private paths or other personal data
 before manually attaching it to a GitHub bug issue. Include the package version,
 chapter/checkpoint, headset, controllers, GPU and reproduction steps.
-report.json lists unavailable or truncated attachments. Do not
+report.json records the launcher source commit and the identity from the
+installation journal when available. These identify recorded revisions, not
+proof of which binary ran. It also lists unavailable or truncated attachments. Do not
 attach saves, memory dumps or unrelated personal files without reviewing them.
 https://github.com/rubocopter/call_of_juarez_vr/issues/new?template=bug_report.yml
 
