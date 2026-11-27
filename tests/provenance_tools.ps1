@@ -567,6 +567,44 @@ try {
         @($StereoBuildManifest.openVrInputManifest.files).Count -eq (1 + $OpenVrActions.default_bindings.Count)) `
         'Build manifest lost the versioned full OpenVR input inventory.'
 
+    $PublicCache = Join-Path $TestRoot 'CMakeCache.txt'
+    $PublicLinkFlags = '/INCREMENTAL:NO /DEBUG /OPT:REF /OPT:ICF /PDBALTPATH:%_PDB%'
+    $PublicCacheLines = @(
+        'CMAKE_GENERATOR:INTERNAL=Visual Studio 17 2022'
+        'CMAKE_GENERATOR_PLATFORM:INTERNAL=Win32'
+        ('CMAKE_HOME_DIRECTORY:INTERNAL=' + $SourceDirectory.Replace('\','/'))
+        'COJVR_BUILD_TESTS:BOOL=ON'
+        'COJVR_ENABLE_OPENVR:BOOL=ON'
+        'COJVR_ENABLE_OPENXR:BOOL=OFF'
+        ('CMAKE_SHARED_LINKER_FLAGS_RELEASE:STRING=' + $PublicLinkFlags)
+    )
+    [IO.File]::WriteAllLines($PublicCache, [string[]]$PublicCacheLines)
+    $PublicBuildManifestPath = Join-Path $ArtifactDirectory 'public.build-manifest.json'
+    $PublicManifestArguments = @{
+        RepositoryRoot = $SourceDirectory; Configuration = 'Release'
+        DiagnosticMode = 'd3d9_native_stereo'; ProxyPath = $StereoProxyPath
+        OpenVrDllPath = $OpenVrPath; OutputPath = $PublicBuildManifestPath
+        PublicRelease = $true; AllowDirty = $true
+    }
+    & (Join-Path $SourceDirectory 'tools/new_build_manifest.ps1') @PublicManifestArguments
+    $PublicBuildManifest = Get-Content -LiteralPath $PublicBuildManifestPath -Raw | ConvertFrom-Json
+    Assert-True ($null -eq $PublicBuildManifest.build.configurePreset -and
+        $PublicBuildManifest.build.cmake.generator -ceq 'Visual Studio 17 2022' -and
+        $PublicBuildManifest.build.cmake.enableOpenVr -eq $true -and
+        $PublicBuildManifest.build.cmake.enableOpenXr -eq $false -and
+        $PublicBuildManifest.build.cmake.buildTests -eq $true -and
+        $PublicBuildManifest.build.cmake.sharedLinkerFlagsRelease -ceq $PublicLinkFlags) `
+        'Public manifest must describe the direct OpenVR-only CMake configuration.'
+    $PublicCommands = $PublicBuildManifest.rebuild.commands -join "`n"
+    Assert-True ($PublicCommands.Contains('-DCOJVR_ENABLE_OPENXR=OFF') -and
+        $PublicCommands.Contains($PublicLinkFlags) -and
+        -not $PublicCommands.Contains('bootstrap_openxr.ps1') -and
+        -not $PublicCommands.Contains('win32-debug')) 'Public rebuild recipe describes a different build.'
+    [IO.File]::WriteAllLines($PublicCache, [string[]]($PublicCacheLines -replace 'COJVR_ENABLE_OPENXR:BOOL=OFF','COJVR_ENABLE_OPENXR:BOOL=ON'))
+    $WrongPublicCacheRejected = $false
+    try { & (Join-Path $SourceDirectory 'tools/new_build_manifest.ps1') @PublicManifestArguments } catch { $WrongPublicCacheRejected = $true }
+    Assert-True $WrongPublicCacheRejected 'Public manifest accepted an OpenXR-enabled build cache.'
+
     $GameDirectory = Join-Path $TestRoot "game"
     $RunId = "host-test-run"
     $RunDirectory = Join-Path $GameDirectory ".cojvr-evidence\runs\$RunId"
@@ -1035,6 +1073,64 @@ try {
     $PersistedFull = Get-Content (Join-Path $StereoVerifierRunDirectory 'analysis/validation-result.json') -Raw | ConvertFrom-Json
     Assert-True ($PersistedFull.outcome -eq 'pass' -and $PersistedFull.validationProfile -eq 'full') `
         'Full-profile canonical result was not persisted (including legacy profile inference).'
+
+    # Focus is an intentional scene-eye transform. Preserve two ordinary samples
+    # and require the magnified sample to agree with the physical optics as well.
+    $FocusFrame = ($StereoFrame1 -replace 'frame_sequence=1 pose_sequence=2', 'frame_sequence=3 pose_sequence=4' `
+        -replace 'left_applied_position=\(96.8000,200.0000,300.0000\)', 'left_applied_position=(98.4000,200.0000,300.0000)' `
+        -replace 'right_applied_position=\(103.2000,200.0000,300.0000\)', 'right_applied_position=(101.6000,200.0000,300.0000)') +
+        ';left_render_eye_position=(-0.016000,0.000000,0.000000);right_render_eye_position=(0.016000,0.000000,0.000000);scene_magnification=2.000000;scope_view=false'
+    $FocusLog = Add-NativeRunEvents $StereoVerifierLog @($FocusFrame)
+    Set-Content -LiteralPath (Join-Path $StereoVerifierGame 'cojvr.log') -Encoding UTF8 -Value $FocusLog
+    & (Join-Path $SourceDirectory 'tools/verify_native_stereo_live_test.ps1') -GameDirectory $StereoVerifierGame | Out-Null
+    foreach ($InvalidFocus in @(
+        ($FocusFrame -replace 'scene_magnification=2.000000', 'scene_magnification=1.000000'),
+        ($FocusFrame -replace 'scene_magnification=2.000000', 'scene_magnification=NaN'),
+        ($FocusFrame + ';scene_magnification=NaN'),
+        ($FocusFrame + ';left_render_eye_position=unavailable'),
+        ($FocusFrame -replace ';scene_magnification=2.000000', ''),
+        ($FocusFrame -replace 'left_render_eye_position=\(-0.016000,0.000000,0.000000\)', 'left_render_eye_position=(-0.016000,0.001000,0.000000)'),
+        ($FocusFrame -replace 'right_applied_position=\(101.6000,200.0000,300.0000\)', 'right_applied_position=(103.2000,200.0000,300.0000)')
+    )) {
+        $InvalidLog = Add-NativeRunEvents $StereoVerifierLog @($InvalidFocus)
+        Set-Content -LiteralPath (Join-Path $StereoVerifierGame 'cojvr.log') -Encoding UTF8 -Value $InvalidLog
+        $RejectedFocus = $false
+        try {
+            & (Join-Path $SourceDirectory 'tools/verify_native_stereo_live_test.ps1') -GameDirectory $StereoVerifierGame | Out-Null
+        } catch { $RejectedFocus = $true }
+        Assert-True $RejectedFocus "Native-stereo verifier accepted inconsistent Focus geometry: $InvalidFocus"
+    }
+    $OnlyOnePhysical = @($FocusLog | Where-Object { $_ -cne $StereoFrame2 })
+    Set-Content -LiteralPath (Join-Path $StereoVerifierGame 'cojvr.log') -Encoding UTF8 -Value $OnlyOnePhysical
+    $InsufficientPhysical = $false
+    try {
+        & (Join-Path $SourceDirectory 'tools/verify_native_stereo_live_test.ps1') -GameDirectory $StereoVerifierGame | Out-Null
+    } catch { $InsufficientPhysical = $true }
+    Assert-True $InsufficientPhysical 'A magnified sample replaced the second required physical stereo baseline.'
+    $DuplicatePhysical = Add-NativeRunEvents $OnlyOnePhysical @($StereoFrame1)
+    Set-Content -LiteralPath (Join-Path $StereoVerifierGame 'cojvr.log') -Encoding UTF8 -Value $DuplicatePhysical
+    $RejectedDuplicatePhysical = $false
+    try {
+        & (Join-Path $SourceDirectory 'tools/verify_native_stereo_live_test.ps1') -GameDirectory $StereoVerifierGame | Out-Null
+    } catch { $RejectedDuplicatePhysical = $true }
+    Assert-True $RejectedDuplicatePhysical 'A duplicate physical frame satisfied the second required baseline sample.'
+    foreach ($InvalidProjection in @(
+        ($StereoFrame1 -replace 'left_frustum=-2,1.5,-1.8,1.8,1,1000', 'left_frustum=2,1.5,-1.8,1.8,1,1000'),
+        ($StereoFrame1 -replace 'right_frustum=-1.5,2,-1.8,1.8,1,1000', 'right_frustum=-1.5,2,1.8,-1.8,1,1000'),
+        ($StereoFrame1 -replace 'right_frustum=-1.5,2,-1.8,1.8,1,1000', 'right_frustum=-1.5,2,-1.8,1e309,1,1000'),
+        ($StereoFrame1 + ';right_frustum=unavailable'),
+        ($StereoFrame1 -replace 'left_eye_x=-0.032', 'left_eye_x=-0.050'),
+        ($StereoFrame1 + ';game_units_per_meter=1')
+    )) {
+        $InvalidLog = @($StereoVerifierLog | ForEach-Object { if ($_ -ceq $StereoFrame1) { $InvalidProjection } else { $_ } })
+        Set-Content -LiteralPath (Join-Path $StereoVerifierGame 'cojvr.log') -Encoding UTF8 -Value $InvalidLog
+        $RejectedProjection = $false
+        try {
+            & (Join-Path $SourceDirectory 'tools/verify_native_stereo_live_test.ps1') -GameDirectory $StereoVerifierGame | Out-Null
+        } catch { $RejectedProjection = $true }
+        Assert-True $RejectedProjection "Native-stereo verifier accepted invalid or contradictory optical evidence: $InvalidProjection"
+    }
+    Set-Content -LiteralPath (Join-Path $StereoVerifierGame 'cojvr.log') -Encoding UTF8 -Value $StereoVerifierLog
 
     $StereoRunPath = Join-Path $StereoVerifierGame '.cojvr-run.json'
     $OriginalFullRun = Get-Content -LiteralPath $StereoRunPath -Raw
@@ -1966,6 +2062,33 @@ try {
     }
     Assert-True $WrongScaleRejected `
         "Native-stereo verifier accepted the obsolete 1:1 metre-to-game-unit eye scale."
+
+    $StereoVerifierWrongBaseline = @($StereoVerifierLog | ForEach-Object {
+        if ($_ -match 'camera_native_stereo_frame result=ok frame_sequence=1') {
+            ($_ -replace 'right_applied_position=\(103.2000,200.0000,300.0000\)',
+                'right_applied_position=(103.3000,200.0000,300.0000)') +
+                ';render_device=1234;render_device_generation=5;left_source_readback=(96.8000,200.0000,300.0000);right_derived_readback=(103.3000,200.0000,300.0000)'
+        } else { $_ }
+    })
+    Set-Content -LiteralPath (Join-Path $StereoVerifierGame 'cojvr.log') -Encoding UTF8 -Value $StereoVerifierWrongBaseline
+    $BaselineRejected = $false
+    try {
+        & (Join-Path $SourceDirectory 'tools/verify_native_stereo_live_test.ps1') `
+            -GameDirectory $StereoVerifierGame | Out-Null
+    } catch {
+        $BaselineRejected = $true
+    }
+    Assert-True $BaselineRejected 'Native-stereo verifier accepted an incorrect eye baseline at the correct scale.'
+    $BaselineVerdict = Get-Content (Join-Path $StereoVerifierRunDirectory 'analysis/validation-result.json') -Raw | ConvertFrom-Json
+    $BaselineReason = [string]$BaselineVerdict.reasons[0].message
+    $RejectedSample = $StereoVerifierWrongBaseline | Where-Object { $_ -match 'camera_native_stereo_frame result=ok frame_sequence=1' }
+    Assert-True ($BaselineVerdict.outcome -ceq 'fail' -and
+        $BaselineReason -match 'frame_sequence=1;pose_sequence=2;' -and
+        $BaselineReason -match 'expected_cm=6\.400000;applied_cm=6\.500000;error_cm=0\.100000;tolerance_cm=0\.032000' -and
+        $BaselineReason -match 'left_applied_position=\(96\.8000,200\.0000,300\.0000\)' -and
+        $BaselineReason -match 'right_applied_position=\(103\.3000,200\.0000,300\.0000\)' -and
+        $BaselineReason.Contains([string]$RejectedSample)) `
+        'Persisted baseline failure lost the rejected frame identity, measurements or camera positions.'
 
     $StereoVerifierMissingViewport = @($StereoVerifierLog | ForEach-Object {
         if ($_ -match "native_stereo_capture: status=source eye=left") {

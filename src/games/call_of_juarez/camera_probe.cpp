@@ -99,6 +99,7 @@ constexpr std::ptrdiff_t kCameraDerivedViewSourceOffset = 0x84;
 constexpr std::ptrdiff_t kCameraDerivedRightOffset = 0xC4;
 constexpr std::ptrdiff_t kCameraDerivedUpOffset = 0xD4;
 constexpr std::ptrdiff_t kCameraDerivedForwardOffset = 0xE4;
+constexpr std::ptrdiff_t kCameraDerivedPositionOffset = 0xF4;
 constexpr std::ptrdiff_t kCameraViewMatrixOffset = 0x104;
 constexpr std::ptrdiff_t kCameraWorldCullingMatrixOffset = 0x144;
 constexpr std::ptrdiff_t kCameraProjectionMatrixOffset = 0x184;
@@ -444,6 +445,14 @@ bool GameplayInputChanged(
             });
 }
 
+struct StereoCameraObservation {
+    std::optional<CameraProbeVector> natural_position;
+    std::optional<CameraProbeVector> tracked_head_position;
+    std::optional<CameraProbeVector> source_readback;
+    std::optional<CameraProbeVector> derived_readback;
+    std::optional<CameraProbeBasis> natural_basis;
+};
+
 struct StereoEyeOverride {
     bool active = false;
     bool view_hook_active = false;
@@ -459,6 +468,7 @@ struct StereoEyeOverride {
     CameraProbeVector applied_position{};
     CameraProbeBasis applied_basis{};
     CameraProbeFrustum applied_frustum{};
+    StereoCameraObservation observation{};
 };
 
 thread_local StereoEyeOverride g_stereo_eye_override{};
@@ -1590,6 +1600,37 @@ std::string VectorText(const CameraProbeVector value) {
     return out.str();
 }
 
+std::optional<CameraProbeVector> ObserveCameraPosition(const CameraProbeVector* position) noexcept {
+    if (!IsReadable(position, sizeof(*position))) return std::nullopt;
+    const CameraProbeVector value = *position;
+    if (!std::isfinite(value.x) || !std::isfinite(value.y) || !std::isfinite(value.z)) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+void AppendStereoCameraObservation(
+    std::ostringstream& detail,
+    const char* eye,
+    const StereoCameraObservation& observation,
+    const CameraProbeBasis& applied_basis) {
+    const auto append_position = [&](const char* field, const std::optional<CameraProbeVector>& value) {
+        detail << ';' << eye << '_' << field << '=' << (value ? VectorText(*value) : "unavailable");
+    };
+    append_position("natural_position", observation.natural_position);
+    append_position("tracked_head_position", observation.tracked_head_position);
+    append_position("source_readback", observation.source_readback);
+    append_position("derived_readback", observation.derived_readback);
+    if (observation.natural_basis) {
+        detail << ';' << eye << "_natural_right=" << VectorText(observation.natural_basis->right)
+               << ';' << eye << "_natural_up=" << VectorText(observation.natural_basis->up)
+               << ';' << eye << "_natural_forward=" << VectorText(observation.natural_basis->forward)
+               << ';' << eye << "_applied_right=" << VectorText(applied_basis.right)
+               << ';' << eye << "_applied_up=" << VectorText(applied_basis.up)
+               << ';' << eye << "_applied_forward=" << VectorText(applied_basis.forward);
+    }
+}
+
 std::string RuntimeVectorText(const cojvr::runtime::Vec3 value) {
     std::ostringstream out;
     out << std::fixed << std::setprecision(6)
@@ -2018,6 +2059,13 @@ void __fastcall HookRenderCameraUpdate(void* camera, void*) {
         g_stereo_eye_override.applied_position = applied_position;
         g_stereo_eye_override.applied_basis = {
             applied.forward, applied.up, applied_right};
+        auto& observation = g_stereo_eye_override.observation;
+        observation.natural_position = natural_position;
+        observation.tracked_head_position = tracked_head_position;
+        observation.natural_basis = natural_basis;
+        observation.source_readback = ObserveCameraPosition(source_position);
+        observation.derived_readback = ObserveCameraPosition(
+            reinterpret_cast<const CameraProbeVector*>(bytes + kCameraDerivedPositionOffset));
     }
 
     if (!orientation_applied) return;
@@ -5527,6 +5575,7 @@ void ConfigureStereoEyeOverride(
     g_stereo_eye_override.applied_position = {};
     g_stereo_eye_override.applied_basis = {};
     g_stereo_eye_override.applied_frustum = {};
+    g_stereo_eye_override.observation = {};
 }
 
 struct CameraOnlyRestoreTransaction {
@@ -8710,6 +8759,8 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
         render_eyes=scoped_view?centered:sample.eyes;
         if(scoped_view)render_head_pose=centered_head;
     }
+    const float scene_magnification = focus_available && focus_applied &&
+        (!focus_zoom.scope_visible || scoped_view) ? focus_zoom.magnification : 1.F;
     if (ShouldObserveBodyFrame(frame_sequence)) {
         try {
             EmitEvent("native_focus_zoom", focus_available && focus_applied ? "observed" : "native_fallback",
@@ -8719,8 +8770,7 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
                 ";magnification=" + std::to_string(focus_zoom.magnification) +
                 ";scope_view="+std::to_string(scoped_view)+
                 ";scope_weapon="+std::to_string(focus_zoom.scoped_weapon)+
-                ";scene_baseline_scale="+std::to_string(focus_available&&focus_applied&&
-                    (!focus_zoom.scope_visible||scoped_view)?1.F/focus_zoom.magnification:1.F)+
+                ";scene_baseline_scale="+std::to_string(1.F/scene_magnification)+
                 ";scope_principal_points=physical;scope_aim_shift=common_binocular"+
                 ";scope_angular_owner=rifle_controller"+
                 ";scope_body_yaw_frozen="+std::to_string(rifle_scope_body_owned)+
@@ -8772,6 +8822,7 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
     const CameraProbeVector left_applied_position = g_stereo_eye_override.applied_position;
     const CameraProbeBasis left_applied_basis = g_stereo_eye_override.applied_basis;
     const CameraProbeFrustum left_applied_frustum = g_stereo_eye_override.applied_frustum;
+    const StereoCameraObservation left_camera_observation = g_stereo_eye_override.observation;
     if (left_eye_render.begun() && left_camera_applied && left_projection_applied) {
         left_captured = g_stereo_callbacks.capture_eye(
             g_stereo_callbacks.context, cojvr::runtime::Eye::left,
@@ -8788,6 +8839,7 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
     CameraProbeVector right_applied_position{};
     CameraProbeBasis right_applied_basis{};
     CameraProbeFrustum right_applied_frustum{};
+    StereoCameraObservation right_camera_observation{};
     if (snapshot.command.second_eye_render_enabled && left_captured &&
         left_state_restored && left_resources_restored && RenderOwnerStillUsesView(owner, view)) {
         right_eye_attempted=true;
@@ -8827,6 +8879,7 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
         right_applied_position = g_stereo_eye_override.applied_position;
         right_applied_basis = g_stereo_eye_override.applied_basis;
         right_applied_frustum = g_stereo_eye_override.applied_frustum;
+        right_camera_observation = g_stereo_eye_override.observation;
         if (right_rendered) {
             if(observe_reload_depth&&g_reload_depth_observation_budget>0){
                 g_stereo_callbacks.observe_reload_depth(g_stereo_callbacks.context,runtime::Eye::right,frame_sequence);
@@ -9560,6 +9613,12 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
                    << ";game_units_per_meter=" << kGameUnitsPerMeter
                    << ";left_applied_position=" << VectorText(left_applied_position)
                    << ";right_applied_position=" << VectorText(right_applied_position)
+                   << ";render_device=" << sample.render_device_identity
+                   << ";render_device_generation=" << sample.render_device_generation
+                   << ";left_render_eye_position=" << RuntimeVectorText(render_eyes[0].eye_to_head.position)
+                   << ";right_render_eye_position=" << RuntimeVectorText(render_eyes[1].eye_to_head.position)
+                   << ";scene_magnification=" << std::to_string(scene_magnification)
+                   << ";scope_view=" << (scoped_view ? "true" : "false")
                    << ";left_fov=" << left_eye.fov.angle_left << ',' << left_eye.fov.angle_right
                    << ',' << left_eye.fov.angle_down << ',' << left_eye.fov.angle_up
                    << ";right_fov=" << right_eye.fov.angle_left << ',' << right_eye.fov.angle_right
@@ -9574,6 +9633,8 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
                    << right_applied_frustum.far_plane
                    << ";render_view_rva=0x" << std::hex << kRenderViewRva
                    << ";render_core_rva=0x" << kRenderViewCoreRva;
+            AppendStereoCameraObservation(detail, "left", left_camera_observation, left_applied_basis);
+            AppendStereoCameraObservation(detail, "right", right_camera_observation, right_applied_basis);
             EmitEvent("camera_native_stereo_frame", submitted ? "ok" : "incomplete", detail.str());
         } catch (...) {
         }

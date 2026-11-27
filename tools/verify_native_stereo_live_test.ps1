@@ -366,6 +366,7 @@ if ($RequireStereoGeometry) {
     if ($StereoLines.Count -lt 2) {
         throw "Too few successfully submitted native-stereo frames were recorded."
     }
+    $PhysicalStereoFrames = [System.Collections.Generic.HashSet[uint64]]::new()
     foreach ($Line in $StereoLines) {
     if ($Line -notmatch "left_camera_applied=true" -or
         $Line -notmatch "left_projection_applied=true" -or
@@ -388,8 +389,14 @@ if ($RequireStereoGeometry) {
         throw "A submitted stereo frame did not prove two complete ChromeEngine render-view passes/captures and transactional camera/view-guard restoration."
     }
 
-    $LeftEyeMatch = [regex]::Match($Line, "left_eye_x=([-+0-9.eE]+)")
-    $RightEyeMatch = [regex]::Match($Line, "right_eye_x=([-+0-9.eE]+)")
+    foreach ($Field in @('left_eye_x', 'right_eye_x', 'game_units_per_meter', 'left_eye_position',
+            'right_eye_position', 'left_applied_position', 'right_applied_position', 'left_frustum', 'right_frustum')) {
+        if ([regex]::Matches($Line, "\b$Field=").Count -ne 1) {
+            throw "Missing or ambiguous stereo geometry field $Field. sample=$Line"
+        }
+    }
+    $LeftEyeMatch = [regex]::Match($Line, '\bleft_eye_x=([-+0-9.eE]+)(?=[;\s]|$)')
+    $RightEyeMatch = [regex]::Match($Line, '\bright_eye_x=([-+0-9.eE]+)(?=[;\s]|$)')
     if (-not $LeftEyeMatch.Success -or -not $RightEyeMatch.Success) {
         throw "A stereo frame did not report both eye-to-head translations."
     }
@@ -404,19 +411,19 @@ if ($RequireStereoGeometry) {
         throw "OpenVR eye separation was missing, reversed or implausibly small."
     }
 
-    $ScaleMatch = [regex]::Match($Line, "game_units_per_meter=([-+0-9.eE]+)")
+    $ScaleMatch = [regex]::Match($Line, '\bgame_units_per_meter=([-+0-9.eE]+)(?=[;\s]|$)')
     $LeftEyePositionMatch = [regex]::Match(
         $Line,
-        "left_eye_position=\(([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+)\)")
+        '\bleft_eye_position=\(([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+)\)(?=[;\s]|$)')
     $RightEyePositionMatch = [regex]::Match(
         $Line,
-        "right_eye_position=\(([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+)\)")
+        '\bright_eye_position=\(([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+)\)(?=[;\s]|$)')
     $LeftAppliedMatch = [regex]::Match(
         $Line,
-        "left_applied_position=\(([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+)\)")
+        '\bleft_applied_position=\(([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+)\)(?=[;\s]|$)')
     $RightAppliedMatch = [regex]::Match(
         $Line,
-        "right_applied_position=\(([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+)\)")
+        '\bright_applied_position=\(([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+)\)(?=[;\s]|$)')
     if (-not $ScaleMatch.Success -or -not $LeftEyePositionMatch.Success -or
         -not $RightEyePositionMatch.Success -or -not $LeftAppliedMatch.Success -or
         -not $RightAppliedMatch.Success) {
@@ -439,6 +446,11 @@ if ($RequireStereoGeometry) {
     }
     $LeftRuntime = Parse-VectorMatch $LeftEyePositionMatch
     $RightRuntime = Parse-VectorMatch $RightEyePositionMatch
+    # The scalar uses six significant digits; the vector uses six decimal places.
+    if ([Math]::Abs($LeftRuntime[0] - $LeftEyeX) -gt [Math]::Max(0.000002, [Math]::Abs($LeftEyeX) * 0.000005) -or
+        [Math]::Abs($RightRuntime[0] - $RightEyeX) -gt [Math]::Max(0.000002, [Math]::Abs($RightEyeX) * 0.000005)) {
+        throw "The scalar and vector OpenVR eye translations disagree. sample=$Line"
+    }
     $LeftApplied = Parse-VectorMatch $LeftAppliedMatch
     $RightApplied = Parse-VectorMatch $RightAppliedMatch
     $RuntimeDistance = [Math]::Sqrt(
@@ -449,20 +461,71 @@ if ($RequireStereoGeometry) {
         [Math]::Pow($RightApplied[0] - $LeftApplied[0], 2) +
         [Math]::Pow($RightApplied[1] - $LeftApplied[1], 2) +
         [Math]::Pow($RightApplied[2] - $LeftApplied[2], 2))
-    $ExpectedAppliedDistance = $RuntimeDistance * $Scale
+    # Legacy samples retain the physical baseline contract. New samples bind
+    # the intentional Focus transform to both render-eye offsets in this frame.
+    $Magnification = 1.0
+    if ($Line -match '\b(?:scene_magnification|left_render_eye_position|right_render_eye_position)=') {
+        foreach ($Field in @('scene_magnification', 'left_render_eye_position', 'right_render_eye_position')) {
+            if ([regex]::Matches($Line, "\b$Field=").Count -ne 1) {
+                throw "Incomplete or duplicate scene-eye transform evidence. sample=$Line"
+            }
+        }
+        $MagnificationMatches = [regex]::Matches($Line, '\bscene_magnification=([-+0-9.eE]+)(?=[;\s]|$)')
+        $LeftRenderMatches = [regex]::Matches($Line, '\bleft_render_eye_position=\(([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+)\)(?=[;\s]|$)')
+        $RightRenderMatches = [regex]::Matches($Line, '\bright_render_eye_position=\(([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+)\)(?=[;\s]|$)')
+        if ($MagnificationMatches.Count -ne 1 -or $LeftRenderMatches.Count -ne 1 -or $RightRenderMatches.Count -ne 1) {
+            throw "Incomplete or invalid scene-eye transform evidence. sample=$Line"
+        }
+        $Magnification = [double]::Parse($MagnificationMatches[0].Groups[1].Value,
+            [Globalization.CultureInfo]::InvariantCulture)
+        if (-not [double]::IsFinite($Magnification) -or $Magnification -lt 1.0) {
+            throw "Invalid scene magnification. sample=$Line"
+        }
+        $LeftRender = Parse-VectorMatch $LeftRenderMatches[0]
+        $RightRender = Parse-VectorMatch $RightRenderMatches[0]
+        foreach ($Axis in 0..2) {
+            $Centre = ($LeftRuntime[$Axis] + $RightRuntime[$Axis]) * 0.5
+            $ExpectedLeft = $Centre + ($LeftRuntime[$Axis] - $Centre) / $Magnification
+            $ExpectedRight = $Centre + ($RightRuntime[$Axis] - $Centre) / $Magnification
+            # RuntimeVectorText records metres to six decimal places.
+            if (-not [double]::IsFinite($LeftRender[$Axis]) -or -not [double]::IsFinite($RightRender[$Axis]) -or
+                [Math]::Abs($LeftRender[$Axis] - $ExpectedLeft) -gt 0.000002 -or
+                [Math]::Abs($RightRender[$Axis] - $ExpectedRight) -gt 0.000002) {
+                throw "Scene-eye offsets do not preserve the physical centre and declared magnification. sample=$Line"
+            }
+        }
+    }
+    $ExpectedAppliedDistance = $RuntimeDistance * $Scale / $Magnification
     $DistanceTolerance = [Math]::Max(0.02, $ExpectedAppliedDistance * 0.005)
     if (-not [double]::IsFinite($RuntimeDistance) -or $RuntimeDistance -lt 0.02 -or
         -not [double]::IsFinite($AppliedDistance) -or
         [Math]::Abs($AppliedDistance - $ExpectedAppliedDistance) -gt $DistanceTolerance) {
-        throw "The applied ChromeEngine eye baseline does not match the XR eye baseline converted from metres to centimetres."
+        $FrameSequence = [regex]::Match($Line, '\bframe_sequence=([0-9]+)\b').Groups[1].Value
+        $PoseSequence = [regex]::Match($Line, '\bpose_sequence=([0-9]+)\b').Groups[1].Value
+        $Measurements = [string]::Format([Globalization.CultureInfo]::InvariantCulture,
+            'expected_cm={0:F6};applied_cm={1:F6};error_cm={2:F6};tolerance_cm={3:F6}',
+            $ExpectedAppliedDistance, $AppliedDistance,
+            [Math]::Abs($AppliedDistance - $ExpectedAppliedDistance), $DistanceTolerance)
+        throw ("The applied ChromeEngine eye baseline does not match the XR eye baseline converted from metres to centimetres. " +
+            "frame_sequence=$FrameSequence;pose_sequence=$PoseSequence;$Measurements;" +
+            "$($LeftEyePositionMatch.Value);$($RightEyePositionMatch.Value);" +
+            "$($LeftAppliedMatch.Value);$($RightAppliedMatch.Value);sample=$Line")
+    }
+    if ($Magnification -eq 1.0) {
+        $FrameMatches = [regex]::Matches($Line, '\bframe_sequence=([0-9]+)(?=[;\s]|$)')
+        if ($FrameMatches.Count -ne 1 -or [regex]::Matches($Line, '\bframe_sequence=').Count -ne 1) {
+            throw "Missing or ambiguous physical stereo frame identity. sample=$Line"
+        }
+        [void]$PhysicalStereoFrames.Add([uint64]::Parse($FrameMatches[0].Groups[1].Value,
+            [Globalization.CultureInfo]::InvariantCulture))
     }
 
     $LeftFrustumMatch = [regex]::Match(
         $Line,
-        "left_frustum=([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+)")
+        '\bleft_frustum=([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+)(?=[;\s]|$)')
     $RightFrustumMatch = [regex]::Match(
         $Line,
-        "right_frustum=([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+)")
+        '\bright_frustum=([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+),([-+0-9.eE]+)(?=[;\s]|$)')
         if (-not $LeftFrustumMatch.Success -or -not $RightFrustumMatch.Success) {
             throw "A stereo frame did not report both applied off-center frusta."
         }
@@ -472,13 +535,23 @@ if ($RequireStereoGeometry) {
         $RightFrustum = @(1..6 | ForEach-Object {
             [double]::Parse($RightFrustumMatch.Groups[$_].Value, [System.Globalization.CultureInfo]::InvariantCulture)
         })
-        if ($LeftFrustum[4] -le 0 -or $LeftFrustum[5] -le $LeftFrustum[4] -or
+        foreach ($Frustum in @($LeftFrustum, $RightFrustum)) {
+            if (@($Frustum | Where-Object { -not [double]::IsFinite($_) }).Count -ne 0 -or
+                $Frustum[0] -ge $Frustum[1] -or $Frustum[2] -ge $Frustum[3] -or
+                $Frustum[4] -le 0 -or $Frustum[5] -le $Frustum[4]) {
+                throw "The applied eye frustum was non-finite or degenerate. sample=$Line"
+            }
+        }
+        if (
             [Math]::Abs($LeftFrustum[4] - $RightFrustum[4]) -gt 0.0001 -or
             [Math]::Abs($LeftFrustum[5] - $RightFrustum[5]) -gt 0.01 -or
             ([Math]::Abs($LeftFrustum[0] - $RightFrustum[0]) -lt 0.0001 -and
              [Math]::Abs($LeftFrustum[1] - $RightFrustum[1]) -lt 0.0001)) {
             throw "The applied per-eye frusta were invalid, inconsistent, or not horizontally asymmetric."
         }
+    }
+    if ($PhysicalStereoFrames.Count -lt 2) {
+        throw "Too few successfully submitted native-stereo frames retained the unmodified physical eye baseline."
     }
 }
 
