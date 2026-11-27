@@ -57,6 +57,16 @@ Run IDs, exact build/test results, installed hashes and operator checklists stay
 under ignored `work/`; this roadmap does not identify the active installation.
 Public release notes retain the behavior of their original packages.
 
+The maintenance audit's installer ownership/recovery, preference rollback,
+diagnostic reporting and release identity/provenance corrections have host
+coverage. Continue offline stabilization before deploying the consolidated
+candidate. The remaining audit gates are stereo geometry (VR-01), runtime
+shutdown/relaunch (VR-02/03) and scoped reticle/impact agreement (GP-01).
+Their acceptance and combined physical checks belong in Validation. Runtime
+shutdown changes require a reproduced failure and resource-retirement evidence;
+scope correction requires a correlated native shot observation. Preserve the
+current behavior until those boundaries are established.
+
 ## Development backlog
 
 The next implementation work is distinct from testing the changes above:

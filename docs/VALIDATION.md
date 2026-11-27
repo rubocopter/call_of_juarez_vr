@@ -2,7 +2,7 @@
 
 ## Current state
 
-Snapshot reviewed against current source and collected evidence on 26 November
+Snapshot reviewed against current source and collected evidence on 27 November
 2026. The table distinguishes earlier exercised behavior from unexercised
 changes in the current checkout.
 
@@ -39,6 +39,24 @@ Publication and a staged manifest do not establish headset or campaign support.
 | Native HDR producer ownership | Bounded live diagnostic evidence at 2804×2860 correlates ten stereo pairs with the producer and `1B_16` texture allocations, a successful initialization `ColorFill` before the first observed consumer, and same-device, same-generation copy/use receipts. Native material coverage, source admission and headset reconstruction remain open. |
 | Head audio and render work | Collected transport passed and bounded per-eye wrapper timing has live samples for gameplay, settings and movies. The prior audio candidate recorded zero listener updates. Offline inspection found a native spatial consumer of the derived camera fields before listener collection. The candidate is retired and its startup switch is rejected. Listener-only interception remains a research gate. Render timing measures CPU wall time. GPU cost and culling savings remain unmeasured. |
 | Player package on a separate Windows PC | The package's recorded proxy identity matches the installation and run records. Retained telemetry shows native stereo at 2804×2860, normal shutdown and occasional capture-ring saturation. The report retains the final 4 MiB of the log, so canonical verification requires the full run interval. Reload gestures, image quality and sustained pacing remain unqualified by this report. |
+
+## Maintenance audit acceptance
+
+| Audit finding | Current evidence and remaining gate |
+| --- | --- |
+| INST-01 — concurrent Video.scr ownership | Host-tested exclusive ownership, shared-target exclusion in both install orders, distinct targets, lock contention and alias rejection. |
+| INST-02 — interrupted installation recovery | Host-tested isolated exact-game recovery, injected deployment failures and refusal to continue when restoration evidence is damaged or ambiguous. |
+| INST-03 — preferences across rollback | Host-tested update and retry, explicit reload overrides, retained choices and resolution preferences, and restoration of original bytes. |
+| DIA-01/02 — diagnostic reports | Host-tested bounded attachments, unreadable/truncated inputs, private-path redaction and explicit ZIP failure reporting. Recorded launcher and installed identities are separate. |
+| DIST-01 — package identity | Host-tested portable build identity and artifact consistency checks, legacy compatibility, status/report identity and updated player instructions. |
+| DIST-02 — OpenVR provenance | Host-tested actual public Release/Win32 OpenVR-only build recipe, cache mismatch rejection and portable package verification. |
+| VR-01 — stereo geometry | Host-tested Focus-aware verifier and camera telemetry. The historical canonical baseline rejection remains open pending fresh physical evidence. |
+| VR-02/03 — runtime close and relaunch | Lifecycle policy and native shutdown fixtures have host coverage. Actual SteamVR Quit, resource retirement and fresh-process relaunch remain pending. |
+| GP-01 — scoped reticle/impact | Prior discrepancy remains rejected. A correlated observation of the optical ray and native shot/impact is still required; no speculative correction has been accepted. |
+
+The audit's host gates do not advance the physical validation ladder. Batch
+the remaining audit checks with the consolidated candidate using the checklist
+below; no new headset evidence has been collected during this offline pass.
 
 ## Current host-tested changes awaiting physical checks
 
@@ -156,6 +174,25 @@ Native transfer telemetry and successful insertions do not qualify contact or
 hand presentation. The completed canonical telemetry profile still rejects the
 eye-baseline comparison; scoped operator acceptance does not override it.
 
+For subsequent candidates, the sampled `camera_native_stereo_frame` event
+records physical and render eye offsets, render-device identity/generation,
+the natural camera basis/position, tracked head centre, predicted applied
+basis/position, and source/derived position readback after the native camera
+update for each eye. Missing or non-finite readbacks are recorded as
+`unavailable`. Focus can intentionally change the render offsets. The canonical
+verifier checks the declared scene magnification against both copied eye
+offsets, including preservation of their binocular centre, and checks their
+applied baseline in centimetres. It still requires unmodified physical baseline
+samples from at least two distinct frame sequences. Older logs without transform
+telemetry retain the original comparison. The geometry gate rejects duplicate
+or inconsistent optical fields, non-finite frusta and reversed or collapsed
+frustum bounds. Synthetic regressions cover the intended 2x reduction,
+invalid, missing or duplicate magnification, incorrect offsets, incorrect
+applied baselines, repeated physical frames and invalid projections.
+The baseline rejection retains the complete offending sample and
+its expected distance, applied distance, error and tolerance in centimetres.
+The historical rejection and unresolved physical gate remain unchanged.
+
 The exact GOG build has scoped operator functional acceptance, including loading
 existing Steam saves. This is experimental compatibility of the tested build,
 using the same mod, not a second supported campaign/hardware target. Installer
@@ -236,6 +273,11 @@ startup reference does not validate the current candidate's resolution.
   restriction is superseded by automatic verified local packaging. The GUI's
   repository bridge retains the existing native build provenance and the public
   manifest/game/restore checks. Preference-only saves require no packaging.
+  Public package preflight also requires the portable native build manifest to
+  agree with the release source commit, Release/Win32 native stereo target and
+  verified artifact inventory before existing installation recovery begins.
+  Host fixtures reject conflicting identities, missing/duplicate artifacts and
+  mismatched hashes, sizes and roles. This check retains legacy .7 compatibility.
   Child processes now produce UTF-8 text for information, warnings and errors,
   retain their native handle and forward explicit exit codes. Host tests include
   real asynchronous children, failed actions, inherited foreign module paths
@@ -249,10 +291,10 @@ startup reference does not validate the current candidate's resolution.
   restored, and the actual Steam installation's binary/archive hashes remained
   unchanged. These are host/UI results; operator confirmation of the revised
   installer interaction and physical gameplay remain separate gates.
-  A native
-  Options > Game manual-reload choice
-  remains planned. Manual reload currently changes installed capability, so
-  that selector requires a capability/preference split and safe transitions.
+  The native Options > Game manual-reload selector now has host coverage for
+  Install default/Off/On, persistence and safe transitions. Installed capability
+  and runtime intent are separate. Live switching and widget readability remain
+  pending.
 - **Mounted Gatling:** firing and right-stick X/Y traversal were exercised and
   functional. Precision/reticle accuracy, exit and interruption recovery need
   separate evidence; an earlier inability to fire has been superseded.
@@ -486,8 +528,11 @@ For a new candidate, use one fresh canonical `prepare`/`finish` session when
 eligible scenes are available. For an already prepared candidate, preserve its
 existing run and staging until the operator has started and closed the game
 manually; then use `finish` to collect evidence and restore originals. Do not
-run `prepare` again while that candidate awaits the operator. Unavailable scenes
-remain unobserved; no separate session is requested per row. Local run identity
+run `prepare` again while that candidate awaits the operator. If the operator
+explicitly defers testing in favor of offline development, the unused candidate
+provides no acceptance evidence. Before staging the consolidated revision, use
+the existing transactional restoration workflow and assign a fresh run identity.
+Unavailable scenes remain unobserved; no separate session is requested per row. Local run identity
 and candidate-specific short checklists stay under ignored `work/`.
 Implementation prerequisites belong in [Development backlog](ROADMAP.md#development-backlog).
 
@@ -509,6 +554,8 @@ or change hand-pose acceptance.
 
 | Priority / opportunity | What remains to validate |
 | --- | --- |
+| Maintenance audit VR-01 | In ordinary stereo and Focus, collect the same-frame physical/render offsets, predicted camera positions and available native readbacks for both eyes. Require the canonical geometry verdict, including two distinct unmodified physical-baseline frames. Preserve any rejection sample and distinguish a transform mismatch from native camera readback. |
+| Maintenance audit VR-02/03 | Exercise normal game close and SteamVR runtime Quit, then manually start SteamVR and prepare a fresh run before relaunching the game. Confirm shutdown, transport retirement and resumed tracking/stereo. If a hang occurs, retain its stage and stack evidence; a normal close alone does not qualify every runtime failure path. |
 | Next ordinary session — monitor output | If taking a screenshot during normal VR play, verify that native desktop pixels show the scene and yield a usable capture, without earlier black flicker. Check this within an existing session. |
 | Prepared temporal-source diagnostic | When the opt-in consecutive mode is staged, collect two bounded four-attempt bursts, requiring an actual adjacent stereo pair with matching owner, pose, optics and native source identity. Gaps are inconclusive; do not claim live reconstruction or force a dedicated session solely for this probe. |
 | Later focused session — previously failing animation | One fresh skip request should either reach the permitted native consumer or leave unchanged immersive stereo stable after refusal. Record scene/button, skip versus native rejection, and any flash or theater transition. No requirement to force-skip an unskippable scene. |

@@ -1788,6 +1788,11 @@ live in `release/dependencies.lock.json`: portable isolated Python, the x86
 OpenVR DLL and the official Microsoft-signed x86 VC++ redistributable. The player
 uses Windows PowerShell 5.1 on x64 Windows; no compiler, Git, system Python or
 dependency download is required. Game files are patched locally and never shipped.
+Public build provenance records the actual Release/Win32 CMake recipe, including
+OpenVR enabled, OpenXR disabled and the release linker flags, after checking the
+build cache. Package preflight cross-checks the portable native manifest's source,
+target, artifact roles, sizes and hashes against the verified package inventory
+before installation recovery. Older prealpha.7 manifests retain compatibility.
 
 `release/cojvr.ps1` owns the public install/session journal and calls the existing
 exact-build transactional stage/unstage boundaries. Updates restore originals
@@ -1897,6 +1902,9 @@ allowlist, record omissions and truncation, and include the matching startup
 identity when it is available in the bounded scan. They redact common local
 paths and the persisted recovery target. The player inspects and shares reports
 manually.
+Status and reports distinguish the launcher source from the installation journal's
+recorded version, commit and build identity. These recorded identities do not
+establish which binary actually executed; canonical run correlation remains separate.
 They do not replace canonical `vr_test.ps1 prepare`/`finish` acceptance evidence.
 The GitHub release workflow produces an unpublished draft in the requested
 stable or pre-alpha channel. The stable release requires the campaign and
