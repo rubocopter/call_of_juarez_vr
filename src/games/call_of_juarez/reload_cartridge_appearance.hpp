@@ -11,8 +11,9 @@ namespace cojvr::games::call_of_juarez {
 // Presentation uses the reserve family admitted for this specific carry.
 // Indexed weapons require the slot captured by the gesture at pickup.
 inline std::optional<runtime::ReloadCartridgeAppearance> CoJHeldReloadCartridgeAppearance(
-    const CoJReloadTraceSnapshot& native,int retained_index) noexcept {
-    if (!native.valid||!native.probe_valid||native.probe_status!=2||!native.weapon_class||
+    const CoJReloadTraceSnapshot& native,int retained_index,bool preparing_next=false) noexcept {
+    if (!native.valid||!native.probe_valid||
+        (native.probe_status!=2&&!(preparing_next&&CoJWinchesterReloadReplay(native)))||!native.weapon_class||
         !IsCoJNativeObjectIdentity(native.weapon_id)||native.armed_hand<0||native.armed_hand>1)
         return std::nullopt;
     const auto profile=std::find_if(kCoJRevolvers.begin(),kCoJRevolvers.end(),[&](const auto& entry){

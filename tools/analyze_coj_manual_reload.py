@@ -1093,8 +1093,9 @@ def loading_mouth_comparisons(events, rendered, runtime_complete, manual_candida
         if not shotgun and weapon_class not in WINCHESTER_CLASSES:
             problems.append('unsupported_weapon_class')
         release_policy = fields.get('release_policy', 'legacy_grip_zone')
-        if release_policy != 'legacy_grip_zone' and (
-                release_policy != 'winchester_receiver' or weapon_class not in WINCHESTER_CLASSES):
+        matching_policy = ('winchester_receiver' if weapon_class in WINCHESTER_CLASSES else
+                           'sawed_off_breech' if weapon_class == REMINGTON_CLASSES[1] else None)
+        if release_policy not in ('legacy_grip_zone', matching_policy):
             problems.append('invalid_release_policy')
         points = [f'point{i}_cm' for i in range(2 if shotgun else 8)]
         has_tip = fields.get('tip_valid') == '1'

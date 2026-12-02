@@ -267,4 +267,10 @@ Host geometry/sample and real-bridge JNI fixtures cover exact classes, both
 SawOff hands, animated transforms, source phases, changed owners, failed JNI
 callbacks, invalid bases, stale samples and suppressed meshes. Live clearance,
 slot correspondence, retry/recovery and headset ergonomics remain unqualified.
-The active grip-based gesture and hand pose are unchanged by this observer.
+
+The exact Sawed-Off uses the midpoint of the two predicted rear rims as its
+manual loading target. A fresh shell nose within 7 cm of that centre qualifies
+contact while the native wait and pickup-selected index remain valid. The rims
+define a common breech region. Native selection still owns the ammunition
+slot, and aperture clearance remains unqualified. The full-length Remington
+uses the generic grip policy.

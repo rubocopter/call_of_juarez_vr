@@ -39,6 +39,21 @@ struct CoJReloadTraceSnapshot {
     std::uint64_t support_weapon_id = 0;
     int support_loaded = -1;
 };
+
+inline bool CoJUsesSawedOffReloadMouth(const CoJReloadTraceSnapshot& native) noexcept {
+    return native.kind==CoJManualReloadKind::indexed&&native.weapon_class&&
+        std::string_view(native.weapon_class)=="WeaponRifleRemingtonSawOff";
+}
+
+inline bool CoJWinchesterReloadReplay(const CoJReloadTraceSnapshot& native) noexcept {
+    const std::string_view weapon=native.weapon_class?native.weapon_class:"";
+    return native.valid&&native.probe_valid&&native.probe_status==1&&
+        native.native_body_cycle&&native.kind==CoJManualReloadKind::unit&&
+        native.armed_hand==0&&!native.support_weapon_id&&
+        native.states[0]==std::array{21,21,21,21}&&
+        native.ammo_readback>=0&&native.ammo_readback<native.capacities[0]&&native.reserve_readback>0&&
+        (weapon=="WeaponRifleWinchester"||weapon=="WeaponRifleWinchesterScope");
+}
 // Exact-build local game-thread caller only. All references are local and freed.
 // An optional caller-held local/global jobject binds acquisition to that exact
 // weapon before reading its class, identity, counters or animation parameters.

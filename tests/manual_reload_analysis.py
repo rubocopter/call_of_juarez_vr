@@ -305,6 +305,13 @@ class ReloadAnalysisTests(unittest.TestCase):
         self.assertIsNone(row['render_line'])
         self.assertFalse(row['socket_admitted'])
 
+    def test_sawed_off_breech_release_policy(self):
+        report = self.evidence([mouth_preview(shotgun=True, release=1, grip_release_admitted=1,
+                                              release_policy='sawed_off_breech')])
+        row, = report['loading_mouth_comparisons']
+        self.assertEqual(row['status'], 'pre_transfer')
+        self.assertFalse(row['socket_admitted'])
+
     def test_wrong_class_cannot_claim_receiver_release_policy(self):
         report = self.evidence([mouth_preview(shotgun=True, release_policy='winchester_receiver'),
                                 remington_loading_sample()])

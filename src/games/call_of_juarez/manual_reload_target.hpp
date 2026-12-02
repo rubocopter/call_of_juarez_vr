@@ -32,12 +32,13 @@ inline bool AppendCoJManualReloadTargetGuide(const CoJManualReloadInput& s,
             std::strcmp(profile.class_name,s.native.weapon_class)==0;
     });
     if(!exact)return false;
-    if(s.winchester_receiver&&!s.receiver.mouth_valid)return false;
-    const auto armed=s.winchester_receiver?s.receiver.centre:
+    if(s.UsesLoadingMouth()&&!s.receiver.mouth_valid)return false;
+    const auto centre_tracking=s.UsesLoadingMouth()?s.receiver.centre:
         target.armed_hand==0?s.right.position:s.left.position;
     // A modified or stale receipt must not select a different input target.
     if(!std::isfinite(target.position.x)||!std::isfinite(target.position.y)||!std::isfinite(target.position.z)||
-        target.position.x!=armed.x||target.position.y!=armed.y||target.position.z!=armed.z)return false;
+        target.position.x!=centre_tracking.x||target.position.y!=centre_tracking.y||
+        target.position.z!=centre_tracking.z)return false;
     const auto q=runtime::NormalizeQuaternion(s.head.orientation);
     const auto centre=runtime::RotateVector({-q.x,-q.y,-q.z,q.w},
         {target.position.x-s.head.position.x,target.position.y-s.head.position.y,

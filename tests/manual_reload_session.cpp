@@ -532,6 +532,59 @@ void WinchesterReceiverSession(const char* weapon){
     miss.s.raw.fire_left=false;miss.s.receiver.within_capture=false;
     Check(!miss.Poll().insert,"stale receiver readiness overrode a live miss");
 
+    Fixture fast;
+    open(fast);fast.s.native.loaded[0]=fast.s.native.ammo_readback=8;fast.Claim();
+    fast.s.receiver=r;fast.s.receiver.within_capture=true;
+    fast.Carry(fast.s.left,At(r.centre));
+    fast.s.raw.fire_left=false;
+    auto first=fast.Poll();
+    Check(first.insert,"initial Winchester load at the port failed");
+    fast.session.CompleteInsertion(true,true,first);
+    ++fast.s.native.ammo_readback;++fast.s.native.loaded[0];--fast.s.native.reserve_readback;
+    fast.s.native.probe_status=1;
+    const auto offer=fast.Poll(12);
+    Check(offer.gesture.cartridge_held&&!offer.target.valid&&!offer.insert,
+        "Winchester replay did not prepare the next round with the port still closed");
+    fast.s.raw.fire_left=true;
+    auto held=fast.Poll(12);
+    Check(held.gesture.claimed_hand==1&&!held.insert&&!held.gesture.insertion_ready,
+        "Winchester replay did not claim a fresh press without authorizing insertion");
+    fast.s.raw.fire_left=false;
+    Check(!fast.Poll(12).insert,"release during Winchester replay transferred ammunition");
+    fast.s.raw.fire_left=true;
+    Check(fast.Poll(12).gesture.claimed_hand==1,"early release discarded the next Winchester offer");
+    fast.s.native.probe_status=2;
+    Check(fast.Poll(12).gesture.insertion_ready,"prepared Winchester cartridge did not carry across native wait");
+    fast.s.raw.fire_left=false;
+    Check(fast.Poll(12).insert&&!fast.Poll(12).insert,
+        "fresh release after replay did not submit exactly one Winchester transfer");
+}
+
+void SawedOffMouthSession(){
+    for(int hand:{0,1}){
+        IndexedFixture f(hand,false);
+        f.s.native.weapon_class="WeaponRifleRemingtonSawOff";
+        f.Open();f.Pickup();
+        f.s.receiver.centre={0,1.3F,-.65F};
+        f.s.receiver.mouth_valid=f.s.receiver.tip_valid=f.s.receiver.within_capture=true;
+        const auto centre=At(f.s.receiver.centre);
+        f.Carry(f.Support(),centre);
+        const auto ready=f.Poll();
+        Check(ready.gesture.insertion_ready&&ready.target.valid&&
+            ready.target.position.z==centre.position.z,"Sawed-Off guide or contact still used the grip");
+        f.SupportTrigger()=false;
+        const auto insert=f.Poll();
+        Check(insert.insert&&insert.selected_index==1,"breech release did not retain the picked native slot");
+
+        IndexedFixture miss(hand,false);
+        miss.s.native.weapon_class=f.s.native.weapon_class;
+        miss.Open();miss.Pickup();
+        miss.s.receiver=f.s.receiver;
+        miss.Carry(miss.Support(),centre);
+        Check(miss.Poll().gesture.insertion_ready,"Sawed-Off contact fixture was not ready");
+        miss.s.receiver.tip_valid=false;
+        Check(!miss.Release().insert,"Sawed-Off release fell back to the grip after losing geometry");
+    }
 }
 void SchofieldInterruptedStroke(){
     for(int hand:{0,1}){
@@ -880,6 +933,10 @@ void AllProfileTargetGuides(){
         f.s.native.kind=f.s.admission.kind=f.s.recovery.kind=profile.kind;
         f.s.native.weapon_class=profile.class_name;
         f.s.native.weapon_id=f.s.admission.weapon_id=f.s.recovery.weapon_id=0x80000042ULL;
+        if(f.s.UsesLoadingMouth()){
+            f.s.receiver.centre={0,1.3F,-.65F};
+            f.s.receiver.mouth_valid=true;
+        }
         f.Open();f.Pickup();auto out=f.Poll();
         StereoHudTextOverlay hud{};hud.frame_sequence=77;hud.reload_feedback.owner_token=12;
         Check(AppendCoJManualReloadTargetGuide(f.s,out,77,true,hud)&&hud.holster_guides.count==1,
@@ -1370,5 +1427,6 @@ int main(){
     SchofieldInterruptedStroke();
     WinchesterReceiverSession("WeaponRifleWinchester");
     WinchesterReceiverSession("WeaponRifleWinchesterScope");
+    SawedOffMouthSession();
     std::cout<<"manual reload session passed\n";
 }

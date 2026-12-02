@@ -650,12 +650,11 @@ still held. The four unit profiles that replay the native reload body now check
 the exact body instance, hand and reserve type. A retained completion veto
 blocks a late automatic transfer until the replayed body retires. The archived
 JVM verifier and interpreted callback cases cover the production derivative.
-The bounded read-only mouth/tip prediction is host-tested for Winchester,
-scoped Winchester, Remington and SawOff. It awaits live comparison with the
-rendered geometry and clearance. Remington reports can compare the queued
-shell tip and axis with the rear rim indicated by the original firing scripts.
-During a focused loading check, collect both selected indices where possible.
-The actual gesture still uses the grip zone.
+The bounded read-only mouth/tip prediction covers Winchester, scoped
+Winchester, Remington and SawOff. The 2 December SawOff trace records accepted
+native transfers to both slots through the grip zone and misses with the shell
+near the open breech. The revised target follows the animated breech.
+Check both selected indices, visible alignment and misses in the headset.
 Host settings fixtures cover migration to the install default, rejection of
 missing or mismatched archive provenance, lookup of all manual endpoints on
 the loaded player class, preservation by native menu edits, and per-channel

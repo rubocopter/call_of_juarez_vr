@@ -6,13 +6,41 @@
 
 namespace cojvr::games::call_of_juarez {
 
-// Diagnostic geometry in native centimetres, predicted from current input.
+// Geometry in native centimetres, predicted from current input.
 // Polygon order and the shotgun's spatial order carry no ammo-slot authority.
 struct CoJReloadMouthPreview {
     std::array<runtime::Vec3,8> points_cm{};
     std::size_t count=0;
     ElementWorldBasisTarget tip_cm{};
 };
+
+struct CoJSawedOffReloadApproach {
+    runtime::Vec3 centre_cm{};
+    bool mouth_valid=false,valid=false,within_capture=false;
+};
+
+inline CoJSawedOffReloadApproach BuildCoJSawedOffReloadApproach(
+    const CoJReloadMouthPreview& preview) noexcept {
+    using namespace winchester_loading_detail;
+    if(preview.count!=2)return {};
+    const auto a=Widen(preview.points_cm[0]),b=Widen(preview.points_cm[1]);
+    if(!Finite(a)||!Finite(b))return {};
+    const Vector span{a.x-b.x,a.y-b.y,a.z-b.z};
+    const auto separation=std::sqrt(Dot(span,span));
+    if(std::abs(separation-2.)>.05)return {};
+    CoJSawedOffReloadApproach out{};
+    const Vector centre{.5*(a.x+b.x),.5*(a.y+b.y),.5*(a.z+b.z)};
+    out.mouth_valid=Store(centre,out.centre_cm);
+    if(!out.mouth_valid||!Rigid(preview.tip_cm))return out;
+    const auto tip=Widen(preview.tip_cm.position);
+    const Vector delta{tip.x-centre.x,tip.y-centre.y,tip.z-centre.z};
+    out.valid=true;
+    // One reach allowance for the open breech. Native pickup retains the
+    // index, independently of which side of the breech the shell approaches.
+    constexpr double capture_cm=7.;
+    out.within_capture=Dot(delta,delta)<=capture_cm*capture_cm;
+    return out;
+}
 
 inline constexpr std::array<std::string_view,4> kCoJReloadMouthModels{
     "WeaponRifleWinchester","WeaponRifleWinchesterScope",

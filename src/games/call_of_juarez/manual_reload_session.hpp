@@ -36,7 +36,7 @@ struct CoJSchofieldMotionSample {
     float down_m=0,back_m=0,aim_y=0,pitch_delta=0,step_m=0,progress_m=0,peak_mps=0;
     bool classified=false;
 };
-struct CoJWinchesterReceiverInput {
+struct CoJReloadMouthInput {
     runtime::Vec3 centre{}; // Current tracking-space capture.
     float outside_cm=0, alignment=0;
     bool mouth_valid=false, tip_valid=false, within_capture=false;
@@ -51,16 +51,23 @@ struct CoJManualReloadInput {
     std::uint64_t player=0,context=0,sequence=0,now=0;
     runtime::GameplayInputState raw{};
     runtime::Pose head{},left{},right{},armed_aim{};
-    CoJWinchesterReceiverInput receiver{};
+    CoJReloadMouthInput receiver{};
     CoJMotionReloadOwner admission{},recovery{},after_shot{};
     CoJReloadTraceSnapshot native{};
+    bool UsesLoadingMouth() const noexcept {
+        return winchester_receiver||CoJUsesSawedOffReloadMouth(native);
+    }
+    const char* InsertionTargetName() const noexcept {
+        if(winchester_receiver)return "winchester_receiver";
+        return CoJUsesSawedOffReloadMouth(native)?"sawed_off_breech":"legacy_grip_zone";
+    }
     bool AllowsNativeFallback() const noexcept {
         return native_fallback_allowed&&
             !(native.valid&&native.weapon_class&&IsCoJSchofield(native.weapon_class));
     }
 };
 // Receipt for this sample's active gesture centre, in tracking metres. This
-// is the current grip or the measured Winchester exterior receiver reference.
+// is the current grip or a measured loading-mouth reference.
 // Presentation must consume the receipt instead of choosing another locator.
 struct CoJManualReloadGestureTarget {
     runtime::Vec3 position{};
@@ -70,6 +77,7 @@ struct CoJManualReloadGestureTarget {
 };
 struct CoJManualReloadOutput {
     bool start=false,cancel=false,insert=false,tracked=false,supervise=false;
+    bool preparing_next=false; // Winchester support hand can carry during native replay.
     bool schofield_motion=false,unload=false,eject_empty=false,chest_insert=false;
     std::uint8_t dry_fire_mask=0; // 0 right, 1 left, one pulse per fresh empty press.
     CoJSchofieldMotionSample schofield_sample{};
@@ -269,6 +277,8 @@ public:
         const bool waiting=out.tracked&&phase_==CoJManualReloadPhase::manual_load;
         const bool carried=gesture_.stage()==runtime::MotionReloadGestureStage::carrying||
             gesture_.stage()==runtime::MotionReloadGestureStage::replenished_carrying;
+        const bool continuation=gesture_.stage()==runtime::MotionReloadGestureStage::replenished_ready||
+            gesture_.stage()==runtime::MotionReloadGestureStage::replenished_carrying;
         out.schofield_sample.interval_ms=sample_elapsed;
         if(!waiting||!out.schofield_motion||s.raw.fire_left||s.raw.fire_right||carried){
             if(out.schofield_motion)out.schofield_sample.state=!waiting?
@@ -305,7 +315,11 @@ public:
             !carried&&!s.raw.fire_left&&!s.raw.fire_right;
         if(!chest_eligible)chest_={};
         else if(fresh)out.chest_insert=UpdateChestEntry(s);
-        gesture.valid=gesture.eligible=!support_weapon_&&out.tracked&&phase_==CoJManualReloadPhase::manual_load&&
+        // After a native transfer, overlap the next grab with its body21
+        // replay. Only a fresh release in the native wait can transfer it.
+        out.preparing_next=out.tracked&&s.winchester_receiver&&
+            (replenish_||continuation)&&CoJWinchesterReloadReplay(s.native);
+        gesture.valid=gesture.eligible=!support_weapon_&&out.tracked&&(waiting||out.preparing_next)&&
             round_available&&chambers_available&&!out.unload&&!out.eject_empty&&
             (!out.schofield_motion||(s.native.ammo_readback>=0&&s.native.ammo_readback<s.native.capacities[0]));
         gesture.player_identity=player_;gesture.weapon_identity=weapon_;
@@ -316,13 +330,13 @@ public:
         gesture.pose_sequence=s.sequence;gesture.monotonic_ms=s.now;
         gesture.replenish_cartridge=replenish_&&fresh&&gesture.valid&&kind_==CoJManualReloadKind::unit;
         gesture.grip_insertion_radius_m=kCoJManualGripInsertionRadiusM;
-        if(s.winchester_receiver)
-            gesture.adapter_insertion_contact=gesture.valid&&carried&&fresh&&s.receiver.mouth_valid&&
+        if(s.UsesLoadingMouth())
+            gesture.adapter_insertion_contact=gesture.valid&&waiting&&carried&&fresh&&s.receiver.mouth_valid&&
                 s.receiver.tip_valid&&s.receiver.within_capture;
         out.gesture=gesture_.Update(gesture);
-        if(gesture.valid&&fresh&&!regression&&!gap&&out.gesture.cartridge_held&&
-            (!s.winchester_receiver||s.receiver.mouth_valid)){
-            out.target.position=s.winchester_receiver?s.receiver.centre:
+        if(gesture.valid&&waiting&&fresh&&!regression&&!gap&&out.gesture.cartridge_held&&
+            (!s.UsesLoadingMouth()||s.receiver.mouth_valid)){
+            out.target.position=s.UsesLoadingMouth()?s.receiver.centre:
                 gesture.armed_hand==0?gesture.right_grip.position:gesture.left_grip.position;
             out.target.player=gesture.player_identity;out.target.context=s.context;
             out.target.weapon=gesture.weapon_identity;out.target.input_generation=gesture.input_generation;
@@ -333,7 +347,7 @@ public:
         if(kind_==CoJManualReloadKind::indexed&&out.gesture.cartridge_held&&cartridge_index_<0)
             cartridge_index_=offered_index;
         if(gesture.replenish_cartridge)replenish_=false;
-        out.insert=out.chest_insert||(out.gesture.reload&&gesture.valid&&!out.cancel);
+        out.insert=out.chest_insert||(out.gesture.reload&&gesture.valid&&waiting&&!out.cancel);
         if(kind_==CoJManualReloadKind::indexed){
             // The release sample can still consume the trigger after it ends
             // the carry. Keep the slot only for a carried or submitted round.

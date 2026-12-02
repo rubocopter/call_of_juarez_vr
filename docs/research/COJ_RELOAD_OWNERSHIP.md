@@ -57,8 +57,9 @@ Production `manual_reload_target.hpp` consumes the current insertion session's
 tracking-space receipt for every admitted manual profile, including Schofield.
 Position/readiness, source tuple, pose/time and capture must match. The marker
 appears only while carrying ammunition; cyan locates the provisional target and
-green reflects the gesture's release readiness. The centre remains the armed
-grip. This is a coherent affordance, not a precise physical mouth insertion.
+green reflects the gesture's release readiness. The generic centre follows the
+armed grip. The Sawed-Off and optional Winchester receiver policies use the
+current predicted loading geometry.
 The former independently positioned mesh locators are withdrawn from production
 HUD after physical rejection of their disagreement with actual acceptance.
 
@@ -76,7 +77,7 @@ after weapon/hand/body restoration and with current reload presentation owner.
 The rejected host candidate used small cyan locators (2.4 cm Winchester; 1.6 cm per shotgun
 mouth). These visual sizes are not physical tolerances. No green readiness,
 free-chamber indication, native index assignment or gate-clearance inference is
-made. The active gesture uses the 18 cm grip zone. Native input precedes scoped render
+made. That candidate kept the 18 cm grip zone. Native input precedes scoped render
 mutations, so a retained prior-frame geometry sample cannot authorize insertion.
 The optional `manual_reload_mouth_preview` event samples current input before
 native insertion for ordinary and scoped Winchester, Remington and SawOff. It
@@ -90,9 +91,9 @@ native owner identifiers for comparison with later restored-pair observations.
 
 Host JNI tests cover all four variants, both support sides, movement, stale
 ammunition/phase, generation replacement and non-rigid source rejection. The
-preview awaits live correlation with the rendered position, gate clearance and
-index-to-port correspondence before it can drive an insertion. The active grip
-zone and native ammunition transfer remain the production authority.
+preview drives the measured proximity checks for the Sawed-Off and optional
+Winchester receiver. The native wait and guarded ammunition transaction remain
+authoritative. Precise clearance and index-to-port correspondence remain open.
 
 The manual reload evidence analyzer compares predicted points with the later
 restored pair by frame, generation, native context, class, weapon and hand.
@@ -108,8 +109,8 @@ at most 120 predictions per diagnostic lifetime. A held sample or a missed
 release requests the matching frame's scoped render observation even outside
 the periodic render sample. For an indexed miss, the observer uses the input
 snapshot's selected index after the carry releases its claim. The Winchester
-receiver option reports the same read-only geometry used by that frame's
-receiver test and labels the release policy. Displayed samples still require
+receiver and Sawed-Off breech policies report the same read-only geometry used
+for their release checks and label the active policy. Displayed samples still require
 native restoration and a verified submitted pair. These diagnostics leave
 transfer, port clearance and index-to-rim correspondence to their own evidence.
 

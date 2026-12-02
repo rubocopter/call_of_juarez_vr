@@ -186,8 +186,8 @@ cartridge nose from current input before transfer. It brackets native reads
 with the same weapon object and waiting phase, borrows resolved render readers
 and keeps all sampled frames local. The diagnostic records held and released
 poses, including misses, for correlation with the independent rendered sample.
-The default input policy continues to use the grip receipt while that correlation and
-mechanical clearance await live validation.
+The generic input policy uses the grip receipt. The exact Sawed-Off uses the
+same-frame predicted breech position to place its guide and qualify release.
 
 `-WinchesterReceiver` opts the exact ordinary and scoped Winchester into a
 receiver proximity candidate. A read-only native preview supplies the lip
@@ -196,6 +196,8 @@ pickup and carry, a fresh release can use the existing native unit transaction
 when the tip is within 7 cm of the finite projected lip on either side. Signed
 distance to its plane and cartridge angle remain diagnostic. Missing geometry
 withholds receiver insertion. Square closes early during the waiting phase.
+After a confirmed transfer, the support hand can claim the next round during
+the native body21 replay. Readiness and release still require native waiting.
 Full or reserve-exhausted insertion follows native completion.
 
 The duel coach is read-only presentation from the existing native input capture:
@@ -235,7 +237,7 @@ rifle-reserve, right-owned body21 transaction. Archive identity, exact class,
 capacity and ammunition type remain mandatory; this admits no alias geometry.
 The pending/consumed ticket, veto owner, watchdog, retained callback references,
 fault quarantine and native20/21/22 closing remain shared. A replay withdraws
-cartridge presentation until native body completion reaches waiting again.
+insertion readiness until native body completion reaches waiting again.
 Remington/SawOff and Derringer retain two one-round indices, while Lemant retains
 one rifle round and eight pistol rounds. The lowest eligible index is proposed
 at pickup and frozen across carry/release; becoming full/reserve-empty withdraws
@@ -629,9 +631,9 @@ prolonged comfort remain pending; Validation owns those acceptance limits.
 The host-tested manual candidate additionally emits a distinct qualified
 zone-entry cue (9 ms, amplitude 0.10, 90 Hz), without a native transfer. First
 pickup requires the same completed journey/time as insertion; replenished rounds
-require a fresh held trigger claim. Entry and release use the same manual
-18 cm grip zone, withdrawal beyond 22 cm rearms the cue, and 180 ms bounds its
-output cadence.
+require a fresh held trigger claim. Entry and release share the active target.
+The generic grip policy uses an 18 cm zone and withdrawal beyond 22 cm to rearm
+the cue. The output cadence is bounded at 180 ms.
 The dormant explicit-socket policy also requires its qualified trajectory.
 Entry and acceptance use independent cadences so entry cannot suppress immediate
 acceptance. Both use the same freshness/ownership fences; neither event queues.

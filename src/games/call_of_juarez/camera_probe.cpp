@@ -552,7 +552,8 @@ void EmitReloadTrace(bool enabled, const CoJReloadTraceSample& sample) noexcept 
                << ";gesture_after=" << static_cast<int>(sample.gesture)
                << ";cartridge_before=" << event.before.cartridge << ";cartridge_after=" << sample.cartridge
                << ";legacy_grip_zone_before=" << event.before.in_zone << ";legacy_grip_zone_after=" << sample.in_zone
-               << ";insertion_target=" << (sample.winchester_receiver?"winchester_receiver":"legacy_grip_zone")
+               << ";insertion_target=" << (sample.winchester_receiver?"winchester_receiver":
+                   CoJUsesSawedOffReloadMouth(sample.native)?"sawed_off_breech":"legacy_grip_zone")
                << ";receiver_contact_before=" << event.before.receiver_contact
                << ";receiver_contact_after=" << sample.receiver_contact
                << ";reload_intent=" << sample.request << ";same_owner_delta=" << event.comparable;
@@ -4608,7 +4609,7 @@ struct ReloadMouthCapture {
 };
 
 // Sample the pinned native body and the same-frame tracked transforms before
-// input dispatch. No prior display frame or grip offset can admit a receiver.
+// input dispatch. No prior display frame or grip offset can admit the release.
 bool ReadReloadMouthPreview(const CameraRenderStateSnapshot& natural,float height,
     const CoJManualReloadInput& input,const runtime::Pose& left_tip,const runtime::Pose& right_tip,
     ReloadMouthCapture& out,bool need_tip) noexcept {
@@ -4649,21 +4650,25 @@ bool ReadReloadMouthPreview(const CameraRenderStateSnapshot& natural,float heigh
     return true;
 }
 
-CoJWinchesterReceiverInput WinchesterReceiverInput(const ReloadMouthCapture& capture) noexcept {
+CoJReloadMouthInput ReloadMouthInput(const ReloadMouthCapture& capture,bool winchester) noexcept {
     using namespace winchester_loading_detail;
-    const auto approach=BuildCoJWinchesterReloadApproach(capture.preview);
-    if(!approach.mouth_valid)return {};
-    CoJWinchesterReceiverInput out{};
+    CoJReloadMouthInput out{};
     const auto axes=[&](Vector vector){return Project(vector,Widen(capture.right),Widen(capture.up),Widen(capture.forward));};
     const auto position=[&](runtime::Vec3 p,runtime::Vec3& dest){
         const auto o=Widen(capture.origin);
         return Store(axes({(p.x-o.x)/kGameUnitsPerMeter,(p.y-o.y)/kGameUnitsPerMeter,
             (p.z-o.z)/kGameUnitsPerMeter}),dest);
     };
-    out.mouth_valid=position(approach.centre_cm,out.centre);
-    out.tip_valid=approach.valid;
-    out.outside_cm=approach.outside_distance_cm;out.alignment=approach.axis_alignment;
-    out.within_capture=approach.within_capture;
+    if(winchester){
+        const auto approach=BuildCoJWinchesterReloadApproach(capture.preview);
+        out.mouth_valid=approach.mouth_valid&&position(approach.centre_cm,out.centre);
+        out.tip_valid=approach.valid;out.within_capture=approach.within_capture;
+        out.outside_cm=approach.outside_distance_cm;out.alignment=approach.axis_alignment;
+    }else{
+        const auto approach=BuildCoJSawedOffReloadApproach(capture.preview);
+        out.mouth_valid=approach.mouth_valid&&position(approach.centre_cm,out.centre);
+        out.tip_valid=approach.valid;out.within_capture=approach.within_capture;
+    }
     return out;
 }
 
@@ -4679,7 +4684,7 @@ bool ObserveReloadMouthPreview(const CoJReloadMouthPreview& preview,const CoJMan
             ";armed_hand="+std::to_string(input.native.armed_hand)+";selected_index="+
             std::to_string(input.native.selected_index)+";release="+std::to_string(release)+
             ";grip_release_admitted="+std::to_string(release_admitted)+
-            ";release_policy="+(input.winchester_receiver?"winchester_receiver":"legacy_grip_zone")+
+            ";release_policy="+input.InsertionTargetName()+
             ";tip_valid="+std::to_string(preview.tip_cm.valid)+";clearance_proven=false;socket_admission=false";
         for(std::size_t i=0;i<preview.count;++i)
             detail+=";point"+std::to_string(i)+"_cm="+RuntimeVectorText(preview.points_cm[i]);
@@ -7609,17 +7614,19 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
         carry_before==runtime::MotionReloadGestureStage::replenished_carrying;
     const auto* mouth=CoJReloadMouthElement(manual_input.native);
     manual_input.winchester_receiver=snapshot.command.winchester_receiver&&mouth&&std::string_view(mouth)=="GunBody";
-    ReloadMouthCapture receiver_mouth_capture{};
-    bool receiver_mouth_available=false;
-    if(manual_input.winchester_receiver&&manual_reload_enabled&&motion_reload_context&&
+    const bool uses_loading_mouth=manual_input.UsesLoadingMouth();
+    ReloadMouthCapture mouth_capture{};
+    bool mouth_available=false;
+    if(uses_loading_mouth&&manual_reload_enabled&&motion_reload_context&&
         manual_input.native.probe_status==2&&(raw_reload_input.digital_available&3U)==3U){
         const auto a=manual_input.left.position,b=manual_input.right.position;
-        const bool near_rifle=std::hypot(a.x-b.x,a.y-b.y,a.z-b.z)<.40F;
-        const bool need_tip=carried_before||raw_reload_input.fire_left;
-        receiver_mouth_available=(near_rifle||need_tip)&&ReadReloadMouthPreview(natural_render_state,
-            physical_view_correction,manual_input,relative_left_aim,relative_right_aim,receiver_mouth_capture,need_tip);
-        if(receiver_mouth_available)
-            manual_input.receiver=WinchesterReceiverInput(receiver_mouth_capture);
+        const bool near_rifle=manual_input.winchester_receiver&&std::hypot(a.x-b.x,a.y-b.y,a.z-b.z)<.40F;
+        const bool free_trigger=manual_input.native.armed_hand==0?raw_reload_input.fire_left:raw_reload_input.fire_right;
+        const bool need_tip=carried_before||free_trigger;
+        mouth_available=(near_rifle||need_tip)&&ReadReloadMouthPreview(natural_render_state,
+            physical_view_correction,manual_input,relative_left_aim,relative_right_aim,mouth_capture,need_tip);
+        if(mouth_available)
+            manual_input.receiver=ReloadMouthInput(mouth_capture,manual_input.winchester_receiver);
     }
     auto manual_result=g_manual_reload.Update(gameplay_input,manual_input);
     if(snapshot.command.reload_trace_enabled&&manual_result.schofield_motion){
@@ -7671,11 +7678,11 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
             }
             if(g_reload_mouth_trace_budget.CanSample(manual_input.native,release)){
                 ReloadMouthCapture capture{};
-                const bool available=manual_input.winchester_receiver?receiver_mouth_available:
+                const bool available=uses_loading_mouth?mouth_available:
                     ReadReloadMouthPreview(natural_render_state,physical_view_correction,manual_input,
                         relative_left_aim,relative_right_aim,capture,true);
                 if(available){
-                    const auto& preview=manual_input.winchester_receiver?receiver_mouth_capture.preview:capture.preview;
+                    const auto& preview=uses_loading_mouth?mouth_capture.preview:capture.preview;
                     pair_mouth_preview=ObserveReloadMouthPreview(preview,manual_input,frame_sequence,release,
                         manual_result.insert)&&!manual_result.insert;
                 }
@@ -7866,7 +7873,7 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
             ";weapon_id="+std::to_string(manual_input.native.weapon_id)+
             ";hand="+std::to_string(manual_result.gesture.cartridge_hand)+
             ";release_qualified="+std::to_string(manual_result.gesture.insertion_ready)+
-            ";geometry="+(manual_input.winchester_receiver?"winchester_receiver":"legacy_grip_zone")+
+            ";geometry="+manual_input.InsertionTargetName()+
             ";ammo_write=false");}catch(...){}
     }
     if (manual_result.cancel || !g_manual_reload_presentation)
@@ -7923,7 +7930,7 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
         trace.receiver_contact=trace.winchester_receiver&&carried_before&&manual_input.receiver.mouth_valid&&
             manual_input.receiver.tip_valid&&manual_input.receiver.within_capture&&
             (manual_result.insert||manual_result.gesture.insertion_ready);
-        if (!trace.winchester_receiver && trace.cartridge && motion_reload.cartridge_hand<2) {
+        if (!uses_loading_mouth && trace.cartridge && motion_reload.cartridge_hand<2) {
             const auto& support=motion_reload.cartridge_hand==0?relative_right_controller:relative_left_controller;
             const auto& gun=motion_reload.cartridge_hand==0?relative_left_controller:relative_right_controller;
             const auto a=support.position, b=gun.position;
@@ -8516,7 +8523,8 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
         snapshot.command.vr_gameplay_input_enabled) {
         CoJReloadPinchInput pinch{};
         pinch.manual_load=motion_reload_context&&manual_reload_enabled&&
-            g_manual_reload_presentation&&g_manual_reload.phase()==CoJManualReloadPhase::manual_load&&
+            g_manual_reload_presentation&&(g_manual_reload.phase()==CoJManualReloadPhase::manual_load||
+                manual_result.preparing_next)&&
             manual_input.native.valid&&manual_input.native.probe_valid;
         pinch.cartridge_held=motion_reload.cartridge_held;
         pinch.cartridge_hand=motion_reload.cartridge_hand;
@@ -9842,7 +9850,8 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
             (void)PublishReloadFeedbackOwner(0, 0, {});
         }
         const bool manual_cartridge=manual_reload_enabled;
-        const auto appearance=CoJHeldReloadCartridgeAppearance(manual_input.native,manual_result.selected_index);
+        const auto appearance=CoJHeldReloadCartridgeAppearance(manual_input.native,manual_result.selected_index,
+            manual_result.preparing_next);
         const bool physically_held=motion_reload.claimed_hand==motion_reload.cartridge_hand&&
             (motion_reload.cartridge_hand==0?raw_reload_input.fire_right:
              motion_reload.cartridge_hand==1?raw_reload_input.fire_left:false);
@@ -9850,7 +9859,8 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
             g_reload_cartridge_anchors[motion_reload.cartridge_hand].position_valid;
         const bool cartridge_visible = gameplay_input.active && motion_reload_context &&
             (manual_cartridge ?
-                g_manual_reload_presentation&&g_manual_reload.phase()==CoJManualReloadPhase::manual_load :
+                g_manual_reload_presentation&&(g_manual_reload.phase()==CoJManualReloadPhase::manual_load||
+                    manual_result.preparing_next) :
                 legacy_motion_reload&&reload_owner.single_round_supported) && motion_reload.cartridge_held &&
             motion_reload.cartridge_hand < 2&&
             (!manual_cartridge||(appearance&&physically_held&&anchored&&hands_restored&&weapon_restored));

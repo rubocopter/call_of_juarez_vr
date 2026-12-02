@@ -71,6 +71,22 @@ int main(){
     Check(!BuildCoJRemingtonLoadingSample(g,n,n,10,7,5,f,s),"full shotgun admitted in left hand");
     g.model=CoJRemingtonLoadingModel::sawed_off;n.weapon_class="WeaponRifleRemingtonSawOff";
     Check(BuildCoJRemingtonLoadingMouths(g.model,f,g.mouths),"sawed-off transform failed");
+    CoJReloadMouthPreview breech{};
+    breech.count=2;
+    breech.points_cm[0]=g.mouths[0].position;
+    breech.points_cm[1]=g.mouths[1].position;
+    auto approach=BuildCoJSawedOffReloadApproach(breech);
+    Check(approach.mouth_valid&&!approach.valid&&Near(approach.centre_cm.x,92.23F)&&
+        Near(approach.centre_cm.y,200)&&Near(approach.centre_cm.z,302.98F),
+        "Sawed-Off approach did not follow the animated breech");
+    breech.tip_cm=g.mouths[0];
+    breech.tip_cm.position.x-=6;
+    approach=BuildCoJSawedOffReloadApproach(breech);
+    Check(approach.valid&&approach.within_capture,"shell short of the rotated breech rejected");
+    breech.tip_cm.position.x-=2;
+    Check(!BuildCoJSawedOffReloadApproach(breech).within_capture,"distant shell admitted at the breech");
+    breech.points_cm[0]=breech.points_cm[1];
+    Check(!BuildCoJSawedOffReloadApproach(breech).mouth_valid,"collapsed breech preview admitted");
     for(int hand=0;hand<2;++hand)for(int index=0;index<2;++index){
         n.armed_hand=hand;n.selected_index=index;
         Check(BuildCoJRemingtonLoadingSample(g,n,n,10,7,5,f,s),"sawed-off hand/index rejected");
