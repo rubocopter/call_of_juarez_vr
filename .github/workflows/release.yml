@@ -74,10 +74,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $assets = @(Get-ChildItem -LiteralPath dist -File | ForEach-Object { $_.FullName })
-          $options = if ($env:RELEASE_VERSION.Contains('-prealpha.')) {
-              @('--prerelease', '--notes-file', 'release/RELEASE_NOTES.md')
+          $version = [regex]::Escape($env:RELEASE_VERSION)
+          $history = [IO.File]::ReadAllText((Join-Path $PWD 'release/RELEASE_NOTES.md'))
+          $notes = [regex]::Match($history, "(?ms)^# v$version(?= )[^\r\n]*\r?\n(.*?)(?=^# v|\z)")
+          $options = if ($notes.Success) {
+              $notesPath = Join-Path $env:RUNNER_TEMP 'cojvr-release-notes.md'
+              [IO.File]::WriteAllText($notesPath, $notes.Groups[1].Value.Trim(), [Text.UTF8Encoding]::new($false))
+              @('--notes-file', $notesPath)
           } else {
               @('--generate-notes')
           }
+          if ($env:RELEASE_VERSION.Contains('-prealpha.')) { $options += '--prerelease' }
           gh release create "v$env:RELEASE_VERSION" @assets --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Call of Juarez VR $env:RELEASE_VERSION" --draft @options
           if ($LASTEXITCODE -ne 0) { throw 'Draft release creation failed.' }

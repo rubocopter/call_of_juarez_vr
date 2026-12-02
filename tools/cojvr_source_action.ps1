@@ -50,7 +50,9 @@ try {
             Write-Host 'Preparing the local installer package. This can take a few seconds...'
             # Retain existing native build provenance; do not relabel or rebuild
             # the tested payload merely to refresh its installer scripts.
-            $Version = (Get-Content -LiteralPath (Join-Path $Repository 'release/README.txt') -TotalCount 1) -replace '^Call of Juarez VR ([0-9.]+-prealpha\.[0-9]+).*$','$1'
+            $Heading = Get-Content -LiteralPath (Join-Path $Repository 'release/README.txt') -TotalCount 1
+            $Version = $Heading -creplace '^Call of Juarez VR (\S+) - .+$', '$1'
+            if (-not (Test-CojvrReleaseVersion $Version)) { throw 'The source README heading must contain a valid release version.' }
             $Output = Join-Path $Cache ('build-' + [guid]::NewGuid().ToString('N'))
             & (Join-Path $PSScriptRoot 'package_release.ps1') -Version $Version -SkipBuild -AllowDirty -OutputDirectory $Output
             $Zip = Join-Path $Output "CoJ-VR-$Version-windows-x64.zip"

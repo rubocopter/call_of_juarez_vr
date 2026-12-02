@@ -1,3 +1,50 @@
+# v1.0.0 - Campaign release
+
+The maintainer completed the original **Call of Juarez (2006)** Steam
+campaign from start to finish on **PS VR2 with Sense via SteamVR in D3D9**,
+with no reported progression blockers. The other included controller layouts
+and the exact GOG edition remain experimental.
+
+## What’s included
+
+- Native stereo, independent tracked hands, the native torso and legs, physical
+  crouch, stick locomotion, Focus and smooth or snap turning.
+- Physical shooting, holsters, two-hand long guns, bow draw, melee, whip,
+  Bible, duel and mounted controls. Sense adds a touch-and-flick revolver
+  flourish. The modern in-game dynamite stick supports a throw gesture and
+  the ordinary trigger action.
+- Sixteen exact manual firearm profiles, including right-hand Henry 1863,
+  Schofield tilt and wrist gestures, Winchester side-port loading with
+  preparation during its reload animation, and the Sawed-Off's open-breech
+  target. Conventional reload remains selectable.
+- SteamVR layouts for Sense, Meta/Oculus Touch, Valve Index, Vive wands and
+  Windows Mixed Reality. The player ZIP includes the full gesture and
+  controller guides.
+- Reversible graphical installation, saved resolution profiles, package
+  verification and local diagnostics. The ZIP carries the pinned dependencies
+  for offline installation.
+
+## Install or update
+
+Extract the complete Windows player ZIP and start SteamVR. Open
+`CoJ-VR.cmd`, select your original game folder, choose **Verify package** and
+then **Install / update**. Launch the game manually in **D3D9**. Use
+**Prepare play session** before subsequent sessions. Existing manual-reload
+and explicit resolution choices are retained on update from prealpha.7.
+
+Start with `README.txt`, `GAMEPLAY_GUIDE.md` and `CONTROLLER_PROFILES.md`
+inside the ZIP. Keep your saves and recovery backups. The ZIP includes the
+GPL-3.0-or-later license, the exact source commit and third-party notices.
+
+## Maintenance
+
+v1.0.0 concludes feature development. Future patches are reserved for
+reproducible issues that block campaign progress on other headsets. Reports
+should include the headset, controller profile, chapter or checkpoint, and
+the steps to reproduce the blocker.
+
+[Player instructions](https://github.com/rubocopter/call_of_juarez_vr/blob/v1.0.0/release/README.txt) · [Gameplay guide](https://github.com/rubocopter/call_of_juarez_vr/blob/v1.0.0/release/GAMEPLAY_GUIDE.md) · [Controller profiles](https://github.com/rubocopter/call_of_juarez_vr/blob/v1.0.0/release/CONTROLLER_PROFILES.md) · [Changes since prealpha.7](https://github.com/rubocopter/call_of_juarez_vr/compare/v0.1.0-prealpha.7...v1.0.0)
+
 # v0.1.0-prealpha.7 - Graphical installer, experimental GOG and reload recovery
 
 Community-testing prerelease for **Call of Juarez (2006), D3D9/OpenVR,

@@ -173,9 +173,10 @@ including ancestors of missing destinations and journaled recovery targets.
 Game/package/backup paths retain the strict rule. This is host-tested path
 compatibility, not physical OneDrive synchronization acceptance.
 
-The public install invocation does not enable the development Schofield motion,
-Winchester receiver or dynamite motion switches, or the render-resource probe.
-These are separate opt-in development staging choices. A local distribution may
+The v1.0.0 installer activates Schofield motion and Winchester receiver loading
+when manual reload is installed. Dynamite motion and revolver flourish are
+independent of that selection. The step-driven leg overlay and diagnostic
+probes remain source-only staging choices. A local distribution may
 use a separately supplied texture overlay on a clean exact-build game; it does
 not change the player ZIP's provenance or installer ownership. Keep the texture
 overlay, saves and preferences independent of the mod package and preserve them

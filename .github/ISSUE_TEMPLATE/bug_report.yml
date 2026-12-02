@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        For a reproducible failure. Use the compatibility form for setup, image-quality or performance observations, or the suggestion form for ideas. This pre-alpha is not fully campaign-tested; back up saves.
+        Maintenance patches are reserved for reproducible failures that block campaign progress on headsets other than PS VR2. Describe where the campaign stops and whether loading the checkpoint or switching to conventional reload lets you continue. Use the compatibility form for other observations.
 
         Logs are optional. In CoJ-VR.cmd, select Save diagnostics (Diagnostics in the console menu) to create a local report. Inspect it and remove private information before attaching it manually. There is no automatic upload or remote telemetry. Do not share unreviewed saves or memory dumps.
   - type: input

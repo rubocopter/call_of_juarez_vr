@@ -125,8 +125,10 @@ for archive, entry, transform in (
     $RunBefore = Get-Content -LiteralPath (Join-Path $Game '.cojvr-run.json') -Raw | ConvertFrom-Json
     Assert-True ($RunBefore.validation.manualReloadInstalled -and $RunBefore.validation.handPresentation -eq 'independent_native_hands') 'Default session omitted the complete hands/reload feature set.'
     if ($Manifest.version -eq '1.0.0') {
-        Assert-True ($RunBefore.validation.schofieldMotion -eq $false -and
-            $RunBefore.validation.winchesterReceiver -eq $false) 'Stable default activated developer-only reload gestures.'
+        Assert-True ($RunBefore.validation.schofieldMotion -eq $true -and
+            $RunBefore.validation.winchesterReceiver -eq $true -and
+            $RunBefore.validation.dynamiteMotion -eq $true -and
+            $RunBefore.validation.revolverFlourish -eq $true) 'Stable installation omitted the campaign candidate motion features.'
     }
     Assert-True ($RunBefore.validation.videoProfile.resolutionProfile -eq 'Auto') 'First installation did not select automatic headset resolution.'
     [IO.File]::WriteAllText((Join-Path $Game 'cojvr.log'), 'previous run log')
@@ -134,6 +136,10 @@ for archive, entry, transform in (
     Invoke-Frontend @('-Action','PrepareSession')
     $RunAfter = Get-Content -LiteralPath (Join-Path $Game '.cojvr-run.json') -Raw | ConvertFrom-Json
     Assert-True $RunAfter.validation.manualReloadInstalled 'Preparing another session lost manual reload.'
+    if ($Manifest.version -eq '1.0.0') {
+        Assert-True ($RunAfter.validation.schofieldMotion -and $RunAfter.validation.winchesterReceiver -and
+            $RunAfter.validation.dynamiteMotion -and $RunAfter.validation.revolverFlourish) 'Preparing another session lost the installed motion features.'
+    }
     Assert-True ($RunBefore.runId -ne $RunAfter.runId) 'Session identity reused.'
     $Stage = Get-Content -LiteralPath (Join-Path $Game '.cojvr-d3d9-stage.json') -Raw | ConvertFrom-Json
     Assert-True ($Stage.runId -eq $RunAfter.runId) 'Session/stage identity mismatch.'
@@ -172,6 +178,10 @@ for archive, entry, transform in (
     Invoke-Frontend @('-Action','PrepareSession')
     $Prepared = Get-Content -LiteralPath (Join-Path $Game '.cojvr-run.json') -Raw | ConvertFrom-Json
     Assert-True (-not $Prepared.validation.manualReloadInstalled) 'Prepare session enabled unselected manual reload.'
+    if ($Manifest.version -eq '1.0.0') {
+        Assert-True (-not $Prepared.validation.schofieldMotion -and -not $Prepared.validation.winchesterReceiver -and
+            $Prepared.validation.dynamiteMotion -and $Prepared.validation.revolverFlourish) 'Conventional reload did not preserve unrelated motion features or left manual reload gestures active.'
+    }
     $MenuArguments = @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PackageDirectory 'cojvr.ps1'),
         '-GameDirectory',$Game,'-VideoSettingsPath',$Video,'-ResolutionSettingsPath',$Preference)
     foreach ($Selection in @(@('1',$true),@('2',$false))) {

@@ -271,7 +271,7 @@
     }
   },
   "controller_type": "knuckles",
-  "description": "Experimental, unvalidated on hardware. Left/right stick move/turn; centered stick clicks crouch/focus; up+stick click objectives/recenter (left), pause/hold VR settings (right). Left lower/upper face reload/wheel; right A jump/accept, B alternate/back; grips interact/kick, triggers fire/select. Rebind in SteamVR. Authored in-game prompts still use Sense names.",
+  "description": "Experimental. Left/right thumbstick move/turn. Centered clicks crouch/focus. Up + thumbstick click opens objectives or recenters on the left and pauses on the right. Left A reloads, hold left B for the equipment wheel. Right A jumps/accepts, right B toggles alternate fire/goes back. Grips interact/kick; triggers fire/select.",
   "name": "Call of Juarez VR - knuckles (experimental)",
   "options": {},
   "simulated_actions": []

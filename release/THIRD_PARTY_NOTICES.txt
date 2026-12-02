@@ -1,4 +1,4 @@
-Call of Juarez VR prerelease - third-party notices
+Call of Juarez VR - third-party notices
 
 Project-authored code (GPL-3.0-or-later)
 Original Call of Juarez VR source code is licensed under GNU GPL v3 or later.
@@ -53,4 +53,4 @@ in dependencies.lock.json. Dependency updates require an explicit reviewed lock
 change. Player installation performs no dependency downloads.
 
 Development assistance
-Development of this prerelease was assisted by OpenAI Codex.
+Development of Call of Juarez VR was assisted by OpenAI Codex.

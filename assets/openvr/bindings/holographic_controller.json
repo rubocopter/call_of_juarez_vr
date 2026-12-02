@@ -211,7 +211,7 @@
     }
   },
   "controller_type": "holographic_controller",
-  "description": "Experimental, unvalidated on hardware. Sticks move/turn, clicks crouch/focus. Left pad click up/down wheel/reload; right pad click up/down jump/alternate (accept/back in UI). Left menu objectives/recenter, right menu pause/hold VR settings. Grips interact/kick, triggers fire/select. Grip uses verified raw pose: hand alignment needs hardware testing. Rebind in SteamVR. Authored in-game prompts still use Sense names.",
+  "description": "Experimental. Sticks move/turn and their clicks crouch/Focus. Left pad up/down opens the equipment wheel (hold) or reloads. Right pad up/down jumps/accepts or toggles alternate fire/goes back. Left menu opens objectives or recenters. Right menu pauses. Grips interact/kick; triggers fire/select.",
   "name": "Call of Juarez VR - holographic_controller (experimental)",
   "options": {},
   "simulated_actions": []

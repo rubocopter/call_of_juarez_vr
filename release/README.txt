@@ -1,223 +1,37 @@
-Call of Juarez VR 0.1.0-prealpha.7 - experimental player package
-Experimental community-testing prerelease
+Call of Juarez VR 1.0.0 - Windows player package
+Windows 10/11 x64, D3D9/OpenVR
 
-These instructions describe a package built from this source checkout, containing
-cojvr-gui.ps1. Source may be ahead of the published version with the same base
-version string; the package manifest binds its actual contents. Older downloaded
-archives may still open the numbered launcher; use the README included with
-your particular ZIP. This .7 player package opens the graphical installer.
+The maintainer completed the original Steam campaign from start to finish using
+PS VR2 with Sense controllers through SteamVR. This is the campaign-tested
+configuration. The exact GOG build and the other shipped controller profiles
+are experimental.
 
-Players run CoJ-VR.cmd from a completely extracted player release ZIP. Its
-release-manifest.json binds every included file to its hash.
-In the developer repository, the same release/CoJ-VR.cmd graphical entry also
-works: its first action automatically prepares and verifies a local player
-package using the existing native Release build. Progress stays in the window;
-subsequent actions reuse the package after verifying it again. Changed installer
-or native artifact bytes select a new package. No manual copying of manifests
-or switching folders is needed. This developer route requires an existing
-build from tools/package_release.ps1; it does not compile missing native code.
-Local dirty packages are for testing and are not published releases.
-Saving a resolution choice works immediately and applies it on the next
-Install/update or Prepare session. Incomplete player ZIPs still reject safely.
+PLAYER GUIDES
 
-The complete campaign is not tested. Crashes can block or lose progress.
-Back up your saves before testing. This package does not promise support or
-campaign completion. Read RELEASE_NOTES.md before installing.
-
-The source checkout is cumulative from .5 and earlier versions. The published
-prealpha.7 package admitted 15 exact manual classes; current source adds the
-right-owned Henry 1863 alias as a sixteenth. It also includes scoped Winchester
-support and revised optics, binding-aware floating
-hints, reload assistance and optional
-graphics/horse comfort controls. Pause/movie input, rifle triggers, mounted
-steering and recovery also change. Bow drawing, holsters, duels and continuous
-body following are retained from .5. Auto remains the missing resolution
-preference; manual reload starts on for fresh installs and updates preserve it.
-Earlier projection/stereo corrections and archived verdicts remain unchanged.
-RELEASE_NOTES.md lists changes since .5 and their acceptance limits.
-
-Newer source also includes a shared provisional reload-target guide for every
-admitted profile (including Schofield), idle-rifle finger recovery after native
-reload completion, stable immersive presentation after harmless skip refusal,
-and restored native desktop output after rejecting the earlier black-window
-candidate. The source adds paired native color/depth/optics diagnostics and an
-opt-in bounded consecutive source capture, but no integrated game DLSS/DLAA.
-These revisions have host tests and await their relevant headset checks.
-Current source also gives rifle rounds a longer silhouette and shotgun shells
-a red hull and brass base. LeMat shows the type selected at pickup. A native
-insertion triggers a distinct vibration for rifle rounds and shells. Physical
-appearance, handling and exact loading contact still need a headset check.
-Published ZIPs retain the behavior documented inside their own README and
-immutable release notes.
-
-IMPORTANT: NEW MANUAL RELOAD PATHS ARE EXPERIMENTAL. Earlier single-round
-revolver loading and base Schofield whole-clip loading have scoped functional
-operator feedback. New model paths, the new textured Schofield bundle and the
-latest scope/body correction have host tests only. In the graphical installer,
-choose Advanced > Off, then Install/update with the game closed, to restore
-conventional native reload. This release does not
-establish general hardware or campaign support.
-
-Scoped validation: the 27 October PS VR2 Steam session accepts encountered
-campfires/environmental effects and the corrected horse peripheral effect.
-Mounted steering remains difficult; holding R1 also invokes native gallop and
-increases speed. This does not establish reduced nausea or general comfort.
-Winchester insertion still uses a provisional grip-centred target and its
-support hand can adopt unnatural poses; these ergonomics remain unresolved.
-The guide marks the actual gesture centre, not a newly aligned loading mouth.
-Scoped shot agreement
-and head-yaw isolation remain separate gates. The latest canonical telemetry
-profile rejects its eye-baseline comparison; scoped operator feedback does not
-override that verdict. See Validation and Roadmap in the corresponding source.
-
-New in .7: graphical Steam/GOG installation selection, experimental exact GOG
-build admission, indexed native per-unit reload feedback/cycles, stronger held-
-trigger recovery, measured Winchester geometry diagnostics and corrected horse
-mask projection. Experimental GOG compatibility includes one successful local
-play/save-load test, not a second general support commitment.
+- GAMEPLAY_GUIDE.md walks through the gestures, weapons, duels and traversal.
+- CONTROLLER_PROFILES.md lists the five shipped SteamVR layouts and how to reset
+  or change bindings.
+- RELEASE_NOTES.md records what changed and the evidence limits.
 
 REQUIREMENTS
 
-- Windows 10/11 x64 host; the game and VR game DLL remain x86.
-- Original Steam Call of Juarez (2006), or the verified GOG build (experimental),
-  x86 game, D3D9 renderer. Other builds or modified originals are rejected.
-  Installation checks exact game identities and rejects unknown builds.
-- SteamVR (OpenVR), a PCVR headset and its drivers, and GPU drivers.
-  You supply the game, SteamVR and drivers; they are not in this ZIP.
-- System Windows PowerShell 5.1. PowerShell 7 is not required.
+- Windows 10/11 x64 and system Windows PowerShell 5.1.
+- Your own original Call of Juarez (2006). Use the game's D3D9 launch option.
+  The installer admits the recognized Steam build and an experimental exact GOG
+  build. It checks the original executable, engine and archives by SHA-256.
+- SteamVR, a PCVR headset, its PC drivers and GPU drivers. In Virtual Desktop,
+  select the SteamVR route for the session.
 
-Virtual Desktop users must use the SteamVR route for this OpenVR build.
-Selecting VDXR does not change the mod's backend. Direct OpenXR/VDXR gameplay
-is not implemented; SteamVR initialization is expected.
-
-Python x64, OpenVR x86 and the VC++ x86 redistributable are bundled for offline
-installation. No compiler, Git or system Python is required. Read
-THIRD_PARTY_NOTICES.txt for dependency sources, licenses and notice locations,
-including dependencies/python/LICENSE.txt and licenses/OpenVR-LICENSE.txt.
-Microsoft's terms accompany the VC++ installer. Game files are not distributed
-in this package.
-
-COPYRIGHT AND SOURCE
-
-Original Call of Juarez VR source code is GNU GPL version 3 or later;
-see LICENSE and COPYRIGHT_AND_REUSE.md for the scope and exclusions.
-SOURCE_COMMIT.txt identifies the exact corresponding source commit and URL
-for this package. Redistributions of modified GPL-covered binaries require
-GPL-compliant source availability and preservation of copyright notices.
-Third-party code and original game assets remain under their own terms.
-
-CONTROLLERS
-
-PS VR2 Sense is the only physically validated reference, limited to exercised
-scenes. Additional packaged bindings are experimental; supplying a binding
-does not establish compatibility with another controller, headset or PC.
-The included payload's OpenVR binding files identify the available profiles.
-Custom SteamVR bindings are allowed. Adapted floating prompts use reported
-controller bindings where unambiguous, with semantic fallback otherwise.
-Native blocking tutorials still show PC keys; arbitrary binding chords and
-every controller label/glyph are not qualified in the headset.
-
-DEFAULT CONTROLS CHEAT SHEET (L = left hand, R = right hand)
-
-Controller       Objectives / Recenter       Pause
-PS VR2 Sense     L Create                    R Options
-Oculus/Meta Touch L stick UP + click          R stick UP + click
-Valve Index      L thumbstick UP + click     R thumbstick UP + click
-HTC Vive wands   L application-menu button   R application-menu button
-WMR              L application-menu button   R application-menu button
-
-UP + click means deflect upward AND press the stick, not a centered click.
-Keep it upward while holding the click. For Objectives, tap and RELEASE before
-800 ms in gameplay. Hold 800 ms to recenter once; releasing after the hold does
-not also show Objectives. Pause acts once on a fresh PRESS;
-holding it does not open a quick panel. Use native Options > Game for VR settings.
-Release buttons and center sticks before resuming.
-
-Controller       Reload / hold wheel         Jump / alternate fire
-PS VR2 Sense     L Square / Triangle          R Cross / Circle
-Oculus/Meta Touch L X / Y                     R A / B
-Valve Index      L A / B                     R A / B
-HTC Vive wands   L pad DOWN / UP click       R pad UP / DOWN click
-WMR              L pad DOWN / UP click       R pad UP / DOWN click
-
-Hold the wheel input, aim a sector with the right stick/pad, then release the
-wheel input to confirm; center the selection to cancel. In menus, R Cross/Circle
-(Sense), R A/B (Touch/Index), or R pad UP/DOWN click (Vive/WMR) accept/go back.
-
-Sense tutorial help: Cross closes a blocking hint; release before acting again.
-The PC Z prompt means Circle during gameplay (alternate fire / quick shooting).
-R3 is Focus/zoom. Ray concentration requires both weapons holstered, native
-readiness/cooldown, then a fresh L2/R2 quickdraw. Selecting fists is not holstering.
-With both pistols drawn: hold Triangle, highlight right with the right stick,
-release to holster the right pistol. Center, then repeat with the left sector
-for the left pistol. Let both holster animations finish before quickdrawing.
-Native blocking tutorial images still show PC keys; this remains a known limit.
-Either hand's trigger selects with that hand's menu pointer.
-To save/load, tap and release the profile's Pause control, then select Save/Load
-in the native pause menu when the campaign permits. Quick Save/Quick Load have
-no default controller binding; optional actions can be assigned in SteamVR.
-The legacy command-line menu (cojvr.ps1 -Action Menu), option 9, provides
-startup help. Custom SteamVR bindings may differ.
-
-Move: L stick (Vive: L trackpad). Turn: R stick (Vive: R trackpad).
-Ordinary turning is smooth and proportional, up to 90 degrees/second in native
-normal-look mode. Center the stick after a menu, lost input or long frame gap.
-Native Options > Game exposes cinematic presentation, smooth/snap turning,
-weapon guides and experimental graphics/comfort choices. Saved preferences
-survive removal of the held-Pause/Options quick panel. Guides default off and
-also enable ammunition pickup markers and brief reload coaching. Floating
-reload hints were reported to flicker. This version corrects a reproduced
-icon-expiry case that removed still-current instruction text; physical
-stability/readability still need confirmation.
-Disable weapon guides/coaching if needed. Default smooth turning retains scoped
-acceptance. In immersive cinematics, fresh Pause/Back/Accept or trigger selection
-requests native skip when permitted; physical verification remains pending.
-Experimental duel controls: center the right stick after entering the duel;
-place the right hand at the hip and pull down to draw when the game allows,
-then physically raise the hand and push up to raise the weapon. Left/right
-stick aims in the native duel; triggers retain native firing. Ordinary
-turning yields during duels. Clyde draw/raise/fire have scoped
-operator confirmation, including tested rejection of incorrect/cheating
-postures. Broader duel/retry behavior remains unqualified.
-Concentration outside duels retains its original activation requirements.
-Crouch / Focus: L / R stick click; Touch/Index require a CENTER click.
-Vive uses L / R trackpad CENTER click. WMR uses stick clicks, not pad centers.
-L grip = interact; R grip = kick (Sense: L1 / R1). Triggers retain the game's
-left/right hand actions; the free-hand trigger carries/releases rounds in
-manual reload, enabled by default.
-Bow: aim with the left hand; bring the right hand to the string, freshly hold
-R2, draw back, then release R2 to shoot. Slack/off-axis motion relaxes tension
-without losing the grab; native ammo, timing and concentration rules apply.
-Bimanual long guns: with an idle right-held Remington, Winchester, scoped
-Winchester or SawOff
-and an empty left hand, freshly hold L1 near the wooden fore-end. Release L1
-to detach; Square cancels support and prepares the selected reload mode.
-Manual loading requires the support hand empty and L1 support released;
-freshly regrip after closing. Enable weapon guides to locate contact. Corrected
-Remington grasp and scoped Winchester grip/fire have exercised acceptance.
-Ordinary Winchester R2 firing has scoped operator acceptance. The large R3
-scope/reticle has scoped acceptance;
-the new controller-only scope/body-yaw correction is host-tested only.
-Mounted Gatling: R2 fires; right stick aims horizontally and vertically.
-Exercised firing/traversal works; precise aiming and recovery remain open.
-Horse: left stick supplies forward/backward and reins; right stick is rider
-free look, R1 gallop. Head-gaze steering/retained-reins recovery remains physically unqualified. The
-corrected peripheral effect has scoped visual acceptance; overall comfort does not.
-Virtual holsters (on foot outside duels): freshly press R1 at the right hip
-or L1 at the left hip for pistols; R1 above/behind the right shoulder for the
-long weapon, L1 above/behind the left shoulder for the bow. Release between
-gestures. Zones require native inventory permissions; guides are optional.
-Visible holstered weapon models are not added.
-Directional clicks can coincide with movement/turning: Touch/Index UP-clicks
-deflect their sticks, Vive pads also move/turn, and WMR's separate movement/turn
-sticks can remain deflected. Center those inputs when you want to stand still.
-
-Sense controls: https://github.com/rubocopter/call_of_juarez_vr/blob/main/docs/research/COJ_PC_CONTROLS_AND_HUD.md#default-sense-controls
+The game and headset software are separate downloads. The ZIP bundles isolated
+Python x64, the x86 OpenVR runtime library and the x86 VC++ redistributable for
+offline installation. See THIRD_PARTY_NOTICES.txt for credits and licenses.
+SOURCE_COMMIT.txt identifies the GPL-covered source corresponding to this ZIP.
 
 INSTALL / UPDATE
 
 1. Extract the complete ZIP anywhere. Keep its folders together.
-2. Back up your saves and close Call of Juarez.
+2. Back up your saves. For a fresh game installation, run the original game
+   once in D3D9 to create its settings, then close it.
 3. Start SteamVR manually BEFORE Install/update for Auto/percentage profiles.
    Auto is the default when no resolution preference is saved.
 4. Double-click CoJ-VR.cmd to open the graphical installer. It looks for the
@@ -270,62 +84,13 @@ Ordinary updates preserve the installed choice, and Prepare session respects it
 without repatching the archives. Start SteamVR first for Auto/percentage profiles.
 If an update returns to the original game after a failure, Keep current uses the
 saved choice on retry. Choose On or Off to change it before retrying.
-Current source adds Options > Game > VR manual reload with Install default,
+In the game, Options > Game > VR manual reload offers Install default,
 Off and On (Spanish: Según instalación, No, Sí). Install default follows the
-installed choice. Off requests conventional native reload; On requires verified
-manual reload files already installed. Select OK to apply and save, or Cancel
-to discard the edit. Defaults stages Install default. This runtime preference
-persists independently of archive installation. A reported save failure applies
-only for the session until an explicit successful retry.
-The selector and safe cancellation/release barriers have host coverage. Live
-switching during a reload and readability of the expanded menu still require
-in-game/headset validation; published older ZIPs retain their own behavior.
-
-With an admitted firearm, missing rounds, matching reserve and an empty free hand:
-press Reload (Sense: Square) to open; press/hold the free-hand trigger at your
-hip to grab ammunition; bring it to the gun's generic grip zone and release.
-Repeat for individual rounds as applicable, then press Reload to close. The
-armed-hand trigger can also close; release it before a fresh press to fire.
-Release a trigger used to open an empty gun before trying to close. For long
-guns, release L1 support before loading and freshly regrip after closing.
-Indexed weapons require Square preparation; do not rely on an empty trigger
-to select a chamber. Native ammunition/reserves remain authoritative.
-
-The published prealpha.7 package admits 15 exact classes; this updated source
-guide describes 16, adding the pinned Henry 1863 alias:
-- Single-round revolvers: Frontier1878_Regular, Peacemaker, Frontier, Walker
-  and Cogswell. Cogswell uses native rifle reserve; the others use pistol reserve.
-- Winchester and WinchesterScope: up to 12 rifle rounds; Volcanic: up to 8
-  pistol rounds. Each accepted insertion loads one, with a supervised native
-  animation cycle between rounds.
-- Henry 1863 (newer source only): the right-owned 12-round Winchester-family
-  alias. Do not infer left-hand or untested-build admission.
-- Remington and RemingtonSawOff: one selected barrel at a time, two shells total,
-  from shared shotgun reserve. Derringer: one selected chamber at a time, two
-  rounds total, from pistol reserve. These do not load both slots on one release.
-- Lemant (LeMat): one rifle-reserve round in its first slot and up to eight
-  pistol-reserve rounds in its second. Pickup chooses the first eligible slot
-  and keeps that choice until insertion/cancellation; a held cartridge is not
-  redirected if another pool becomes available.
-  These indexed weapons replay the native loading cycle after each inserted
-  unit when ammunition remains. Wait for loading to become available again,
-  then use a fresh pickup; a held trigger cannot queue another unit.
-- Schofield base, Schofield_A and Schofield_B: one deliberate bundle loads the
-  missing portion of the six-round clip, limited by pistol reserve, then closes.
-  The new textured bundle depicts that offered amount. This is whole-clip loading,
-  not individual chamber insertion or a measured speedloader/calibre model.
-
-Earlier single-round revolver loading and base Schofield whole-clip loading have
-scoped functional operator feedback. Schofield retry friction remains unresolved;
-its textured replacement and opening-trigger correction await headset checks.
-A/B and the other newly integrated model paths have host tests only. These
-results do not accept every revolver or the complete combined reload variant.
-Accepted insertions retain native-confirmed feedback. Cartridge grip/occlusion,
-precise loading mouths, per-model ammunition visuals and broader interruptions
-remain unfinished. Indexed per-unit native replay has host tests; its mechanical
-appearance and interruption recovery still need in-game/headset qualification.
-Unsupported weapons retain native reload handling; choose Advanced > Off and
-Install / update if experimental manual reload is unusable.
+installed choice. Off requests conventional reload. On requires the manual
+reload files installed. Select OK to apply and save. If a particular reload
+blocks progress, use Off and reload with the normal Reload input. To disable
+the installed feature, set Advanced > Off and run Install / update again.
+The gameplay guide has the steps for each supported reload family.
 
 IMAGE RESOLUTION
 
@@ -429,57 +194,21 @@ These are package-root commands; release\cojvr.ps1 is a source-repository path.
 
 KNOWN LIMITATIONS
 
-- The retained .3 OpenVR projection fix has scoped Beyond gameplay confirmation
-  and a positive Quest report without a specified model. Menu gaze alignment,
-  broader headset/controller support and other PCs remain unqualified.
-- Background/Scene recommendation identity, other headsets and memory headroom
-  remain unqualified. Auto is a product default, not a support guarantee.
-- A chest/possible-scroll interaction has caused a crash. A render-context
-  mitigation is host-tested; its campaign fix and recovery remain unconfirmed.
-- Full campaign cinematic coverage remains open. Immersive subtitle transport
-  is implemented, with broader mode/timing acceptance still pending.
-  Stereo recovery after Hope and multiple other exercised cinematics is fixed
-  and headset-validated, including hot mode changes, weapons and recentering.
-  Theater remains the default. Earlier intermittent full-scene flashes have not
-  recurred in later exercised sessions, but their cause remains unresolved.
-- Tracking/dashboard/held-input recovery, broader death/retry, save/load,
-  abnormal exit, device loss and sustained/recorded performance remain open.
-- Mounted controls, other weapons, special optics, duels and climbing lack full
-  campaign coverage. Horse steering/comfort and broader Gatling precision/recovery
-  remain open. The new left-hand interaction ray also awaits physical acceptance.
-- New manual reload families, per-model animations/ports, provisional ammunition
-  visuals and the textured Schofield bundle remain physically unqualified.
-  Retry friction, convincing contact/occlusion, precise chamber loading, ejection
-  and broad interruption recovery are unfinished. The support-hand correction is
-  limited to normal weapon states; firing/alternate/reload can keep native fingers.
-- Render-only scoped head-yaw isolation still failed physically. The additional
-  body-yaw freeze has host tests only; ordinary Winchester R2 firing was accepted
-  in the 26 October PS VR2 session. Scoped zoom reticle vs actual bullet impact
-  is misaligned and remains rejected. Scope-exit recovery is still open.
-- Ordinary Winchester manual insertion misses the visible loading mouth and is
-  awkward in the exercised session; it requires measured port/contact geometry.
-- Horse steering/sign/speed still caused nausea and remains unresolved. The
-  corrected peripheral mask has scoped visual acceptance; that does not qualify
-  mounted comfort. Do not force an unchanged nausea-inducing test route.
-- Weapon Guides shows one provisional insertion target while ammunition is
-  carried, cyan until policy readiness and green when ready to release. This
-  agrees with the current grip-centred gesture, not a precise physical port.
-  Floating hints and newer owner/deadline/skip-refusal fixes await headset checks.
-- Native desktop output is restored in current source; the former black-window
-  candidate caused black screenshots and flicker and was retired. The current
-  screenshot behavior awaits game verification. Keep the game window focused.
-- Spatial graphics controls retain host coverage. The corrected horse effect
-  has scoped visual acceptance; broader comfort remains open. DLAA/DLSS requests
-  leave game rendering native; no reconstruction or performance gain is claimed.
-- Exact EN alternate-fire/duel tutorial bodies have adapted action wording;
-  other native resources can retain PC labels. Optional contextual duel coaching
-  is EN/ES and leaves countdown/input permissions unchanged. R3 Focus, Ray
-  concentration and Circle/alternate fire remain different actions.
-- OpenXR, D3D10, Bound in Blood and Gunslinger are outside this prerelease.
-  The rejected independent eye RT prototype and investigation probes remain off.
-- Pico 4/Virtual Desktop rhythmic stutters reported in issue #5 remain
-  unresolved. HUD/FX/skeleton diagnostic work is now opt-in; this does not prove
-  a performance fix. Muzzle/hand safety, restoration and transport counters remain.
+- The Steam campaign was completed on PS VR2 Sense. Other headsets, controller
+  layouts, runtime bridges and the exact GOG edition have limited coverage.
+- Use Theater if an immersive cutscene or its subtitles are hard to read.
+  Native blocking tutorials may still show PC keys. Use CONTROLLER_PROFILES.md
+  to find the corresponding VR input.
+- Manual reload is optional. Some exact variants, dual Schofield timing and
+  the alignment between the scoped reticle and impact can vary. If a gesture
+  blocks play, switch to conventional reload as described above.
+- If the game stalls or crashes at high resolution, try Preserve or a lower
+  startup profile. Keep the desktop game window focused. Device loss and
+  SteamVR interruption recovery have limited coverage.
+- Physical crouch and stick locomotion are available. The experimental
+  step-driven leg animation, OpenXR/VDXR, D3D10, and game DLAA/DLSS reconstruction
+  are outside this player release. Bound in Blood and Gunslinger are different
+  games.
 
 REPORTING
 
@@ -495,7 +224,8 @@ https://github.com/rubocopter/call_of_juarez_vr/issues/new?template=bug_report.y
 PACKAGE CONTENTS
 
 CoJ-VR.cmd, cojvr-gui.ps1, cojvr.ps1, README.txt, RELEASE_NOTES.md, THIRD_PARTY_NOTICES.txt,
-LICENSE, COPYRIGHT_AND_REUSE.md, SOURCE_COMMIT.txt, payload\, tools\,
+LICENSE, COPYRIGHT_AND_REUSE.md, SOURCE_COMMIT.txt, GAMEPLAY_GUIDE.md,
+CONTROLLER_PROFILES.md, payload\, tools\,
 dependencies\ and release-manifest.json.
 
 Unofficial project; not endorsed by Techland, Ubisoft, Valve or Sony.

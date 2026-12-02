@@ -84,6 +84,7 @@ try {
     $PlayerManifest = Read-PlayerRelease $Root
     Assert-True ($PlayerManifest.version -ceq $Manifest.version -and $PlayerManifest.files.Count -eq $Manifest.files.Count) 'Shipped validator and independent inventory disagree.'
     foreach ($Required in @('cojvr.ps1', 'cojvr-gui.ps1', 'CoJ-VR.cmd', 'README.txt', 'dependencies.lock.json', 'THIRD_PARTY_NOTICES.txt',
+        'RELEASE_NOTES.md', 'CONTROLLER_PROFILES.md', 'GAMEPLAY_GUIDE.md',
         'licenses/OpenVR-LICENSE.txt', 'LICENSE', 'COPYRIGHT_AND_REUSE.md', 'SOURCE_COMMIT.txt', 'payload/d3d9_native_stereo.dll', 'payload/openvr_api.dll',
         'payload/d3d9_native_stereo.build-manifest.json', 'payload/cojvr_openvr_input/actions.json',
         'payload/cojvr_openvr_input/bindings/psvr2_sense.json', 'dependencies/python/python.exe',

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(CallOfJuarezVR VERSION 0.1.0 LANGUAGES CXX)
+project(CallOfJuarezVR VERSION 1.0.0 LANGUAGES CXX)
 
 # Source files are UTF-8. Apply identically to production and host fixtures;
 # a test-only setting hid corrupted authored UTF-16 labels in the shipped DLL.

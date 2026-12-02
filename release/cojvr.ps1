@@ -419,7 +419,7 @@ function Show-PublicManualReloadSelector([string]$Game) {
 function Show-PublicLauncherHelp {
     Write-Host "`nStartup: start SteamVR manually -> Install/update (first play or update), or Prepare session (later plays) -> launch the game manually in D3D9 mode."
     Write-Host 'Keep the game closed during Install/update, Prepare session and reload changes. SteamVR must be running first for Auto/percentage resolution queries.'
-    Write-Host "`nDefault profile      Pause / hold for VR settings       Accept / Back in menus"
+    Write-Host "`nDefault profile      Pause                               Accept / Back in menus"
     Write-Host 'PS VR2 Sense         R Options                          R Cross / Circle'
     Write-Host 'Oculus/Meta Touch    R stick UP + click                  R A / B'
     Write-Host 'Valve Index          R thumbstick UP + click             R A / B'
@@ -428,10 +428,10 @@ function Show-PublicLauncherHelp {
     Write-Host 'Press Pause once for the native menu. VR settings are in Options > Game; holding Pause does not open a quick panel. UP + click means keep the stick upward while pressing it; center sticks and release controls before resuming.'
     Write-Host 'Save/load: open the native pause menu, then select Save/Load when the campaign permits. Either hand trigger selects with its menu pointer; profile Accept/Back controls also work.'
     Write-Host 'Quick Save/Quick Load have no default controller binding. Optional actions can be assigned in SteamVR bindings. Custom bindings may differ from this table.'
-    Write-Host 'Additional controller profiles are experimental. In-game prompts currently use Sense labels.'
+    Write-Host 'PS VR2 Sense is the campaign-tested reference. Other profiles are experimental. See CONTROLLER_PROFILES.md and GAMEPLAY_GUIDE.md in the player ZIP.'
     Write-Host 'Native Options > Game: cinematic presentation, smooth/snap turning and weapon guides (default off).'
     Write-Host 'Sense bow: left hand aims; right hand at string -> fresh R2 hold -> draw back -> release R2 to shoot.'
-    Write-Host 'Sense rifle support: fresh L1 hold near the wooden fore-end; release to detach. Square keeps automatic native reload. Remington grasp has scoped acceptance; Winchester/SawOff remain experimental.'
+    Write-Host 'Sense rifle support: fresh L1 hold near the fore-end; release to detach before using Square to reload.'
     Write-Host 'Sense holsters: fresh R1 at right hip/right shoulder, L1 at left hip/left shoulder; release between gestures. Shoulder zones select/stow long gun/bow. Native inventory permissions apply.'
     Write-Host 'Duels: center right stick; right hand at hip + stick down to draw when permitted, then physically raise hand + stick up. Native timing still applies.'
 }
@@ -644,7 +644,8 @@ function Invoke-PublicAction([string]$RequestedAction, [string]$Game, [bool]$Rel
             & (Join-Path $PSScriptRoot 'tools/stage_d3d9_proxy.ps1') -GameDirectory $Game `
                 -ProxyPath (Join-Path $PSScriptRoot 'payload/d3d9_native_stereo.dll') `
                 -BuildManifestPath (Join-Path $PSScriptRoot 'payload/d3d9_native_stereo.build-manifest.json') `
-                -RunId $State.runId -PythonExecutable $Python -IndependentHands -LargeAddressAware -ManualReload:$Reload -ExperimentalGog:$IsGog
+                -RunId $State.runId -PythonExecutable $Python -IndependentHands -LargeAddressAware -ExperimentalGog:$IsGog `
+                -ManualReload:$Reload -SchofieldMotion:$Reload -WinchesterReceiver:$Reload -DynamiteMotion -RevolverFlourish
             & (Join-Path $PSScriptRoot 'tools/set_hmd_camera_control.ps1') -GameDirectory $Game -Mode enable
             & (Join-Path $PSScriptRoot 'tools/set_hmd_camera_control.ps1') -GameDirectory $Game -Mode body-enable
             [void](Apply-CoJVrVideoProfile -VideoPath $VideoPath -StatePath (Join-Path $Game '.cojvr-public-video.json') -BackupPath (Join-Path $Game '.cojvr-public-video.backup') -ExpectedOriginalSha256 $OriginalVideoHash)
@@ -666,7 +667,7 @@ function Invoke-PublicAction([string]$RequestedAction, [string]$Game, [bool]$Rel
         Clear-PublicReloadRetry $Game
         Write-Host "Installed $($Manifest.version). Keep SteamVR running and launch Call of Juarez in D3D9 mode manually."
         Write-Host "VR gameplay: tracked head/body, independent hands and physical melee. Manual reload: $Reload."
-        Write-Host 'Use Prepare session before each subsequent play session for a fresh report identity. Campaign completion and other controllers remain experimental.'
+        Write-Host 'Use Prepare session before each subsequent play session. PS VR2 Sense is the campaign-tested reference. See README.txt and GAMEPLAY_GUIDE.md.'
     } finally {
         if ($null -ne $Lock) { $Lock.Dispose() }
         foreach ($VideoLock in $VideoLocks) { $VideoLock.Dispose() }

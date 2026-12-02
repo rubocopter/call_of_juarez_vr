@@ -419,7 +419,7 @@ on-foot kick are accepted where exercised; this does not qualify concentration
 or remove campaign-specific kick restrictions.
 
 [VALIDATION.md](../VALIDATION.md#pc-mechanics-and-gameplay-hud-completeness)
-owns acceptance; [ROADMAP.md](../ROADMAP.md#milestones-and-stabilization)
+owns acceptance and [the roadmap](../ROADMAP.md#maintenance)
 owns priority. Source/manual findings and host tests do not promote physical
 gates. Local settings, extracted classes/manuals and run evidence belong under
 ignored `work/`.

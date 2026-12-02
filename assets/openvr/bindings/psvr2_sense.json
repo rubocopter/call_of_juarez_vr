@@ -223,7 +223,7 @@
     }
   },
   "controller_type": "playstation_vr2_sense",
-  "description": "Call of Juarez VR PS VR2 Sense gameplay controls",
+  "description": "Campaign-tested layout. Left Create: objectives or hold to recenter. Right Options: pause. Square reload, hold Triangle for the equipment wheel, Cross jump, Circle alternate fire. Touch Square or Circle and flick the matching wrist for a revolver flourish.",
   "name": "Call of Juarez VR - PS VR2 Sense",
   "options": {},
   "simulated_actions": []

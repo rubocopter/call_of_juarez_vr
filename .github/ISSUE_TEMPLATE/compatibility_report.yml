@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Brief observations are welcome, including successful tests. Please distinguish startup/menu access from gameplay and name the scenes you tried. A report does not establish headset or campaign support.
+        The Steam campaign was completed on PS VR2 Sense. For other setups, distinguish startup/menu access from gameplay and name the scenes you tried. Use the bug form for reproducible progression blockers.
 
         Logs are optional. In CoJ-VR.cmd, select Save diagnostics (Diagnostics in the console menu) to create a local report. Inspect it and remove private information before sharing it manually. There is no automatic upload or remote telemetry. Do not share unreviewed saves or memory dumps.
   - type: input

@@ -211,7 +211,7 @@
     }
   },
   "controller_type": "vive_controller",
-  "description": "Experimental, unvalidated on hardware. Pads move/turn on touch. Click left pad up/down/center wheel/reload/crouch; right up/down/center jump/alternate/focus (up/down accept/back in UI). Clicking an off-center pad also moves/turns: experimental ergonomic limitation. Left menu objectives/recenter, right menu pause/hold VR settings. Grips interact/kick; triggers fire/select. Rebind in SteamVR. Authored in-game prompts still use Sense names.",
+  "description": "Experimental. Pad touch moves/turns. Left pad up/down/center clicks open the equipment wheel (hold), reload and crouch. Right pad clicks jump/accept, toggle alternate fire/go back and Focus. Off-center clicks can also move/turn. Left menu opens objectives or recenters. Right menu pauses. Grips interact/kick; triggers fire/select.",
   "name": "Call of Juarez VR - vive_controller (experimental)",
   "options": {},
   "simulated_actions": []

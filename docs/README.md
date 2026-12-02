@@ -9,9 +9,10 @@ release. For development, start with the
 | --- | --- |
 | [Architecture](ARCHITECTURE.md) | System layers, exact-build boundaries, integration invariants and detailed subsystem contracts. |
 | [Validation](VALIDATION.md) | Evidence levels, current verdicts, physical checklist and collection workflow. |
-| [Roadmap](ROADMAP.md) | Release target, engineering priorities, prerequisites and deferred tracks. |
+| [Roadmap](ROADMAP.md) | Campaign release scope and maintenance policy. |
 | [Agent instructions](../AGENTS.md) | Editing, provenance and physical workflow rules. |
-| [Player package instructions](../release/README.txt) | Installation, update, recovery and controls for the package built from this source. Use the guide inside older ZIPs for their package-specific behavior. |
+| [Player package instructions](../release/README.txt) | Installation, update and recovery for the package built from this source. Use the guide inside older ZIPs for their package-specific behavior. |
+| [Gameplay guide](../release/GAMEPLAY_GUIDE.md) and [controller profiles](../release/CONTROLLER_PROFILES.md) | Campaign mechanics, gestures and the five shipped SteamVR layouts. |
 | [Release notes](../release/RELEASE_NOTES.md) | Published version history. |
 | [Copyright and reuse](../COPYRIGHT_AND_REUSE.md), [third-party notices](../release/THIRD_PARTY_NOTICES.txt) | Attribution and distribution terms. |
 

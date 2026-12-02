@@ -135,8 +135,9 @@ quick save. Do not build new mappings from that duplicate definition.
 
 ### Default Sense controls
 
-This is the sole user-facing default control table. The OpenVR binding supplies
-physical state; GameplayControlMapper resolves wheel ownership and direct
+The [player controller guide](../../release/CONTROLLER_PROFILES.md) lists all
+five layouts. The OpenVR binding supplies physical state and
+GameplayControlMapper resolves wheel ownership and direct
 toggles on the game owner. Only the CoJ adapter translates logical intents to
 native IDs. No keyboard settings or OS-global key/mouse injection is introduced.
 The host-side action-asset test requires these shipped Sense input paths to be

@@ -118,12 +118,9 @@ try {
     foreach ($Directory in @('', 'payload', 'tools', 'dependencies', 'licenses')) {
         New-Item -ItemType Directory -Force -Path (Join-Path $PackageRoot $Directory) | Out-Null
     }
-    foreach ($Name in @('cojvr.ps1', 'cojvr-gui.ps1', 'CoJ-VR.cmd')) {
+    foreach ($Name in @('cojvr.ps1', 'cojvr-gui.ps1', 'CoJ-VR.cmd', 'release_common.ps1',
+            'RELEASE_NOTES.md', 'CONTROLLER_PROFILES.md', 'GAMEPLAY_GUIDE.md')) {
         Copy-Item -LiteralPath (Join-Path $RepositoryRoot "release/$Name") -Destination (Join-Path $PackageRoot $Name)
-    }
-    foreach ($Name in @('release_common.ps1', 'RELEASE_NOTES.md')) {
-        $Source = Join-Path $RepositoryRoot "release/$Name"
-        if (Test-Path -LiteralPath $Source -PathType Leaf) { Copy-Item -LiteralPath $Source -Destination (Join-Path $PackageRoot $Name) }
     }
     # The checkout README also supplies the source launcher's default version.
     # Update the heading only in the packaged copy.
@@ -133,10 +130,8 @@ try {
     } else {
         'Windows 10/11 x64, D3D9/OpenVR'
     }
-    $Readme = $Readme -creplace '\ACall of Juarez VR [^\r\n]*(\r?\n)Experimental community-testing prerelease',
+    $Readme = $Readme -creplace '\ACall of Juarez VR [^\r\n]*(\r?\n)Windows 10/11 x64, D3D9/OpenVR',
         ("Call of Juarez VR $Version - Windows player package" + '$1' + $ReadmeChannel)
-    $Readme = $Readme.Replace('This .7 player package opens', 'This player package opens')
-    $Readme = $Readme.Replace('outside this prerelease.', 'outside this package.')
     [IO.File]::WriteAllText((Join-Path $PackageRoot 'README.txt'), $Readme, [Text.UTF8Encoding]::new($false))
     foreach ($Name in $Tools) {
         Copy-Item -LiteralPath (Join-Path $RepositoryRoot "tools/$Name") -Destination (Join-Path $PackageRoot "tools/$Name")

@@ -89,7 +89,7 @@ and Present/Submit associations. Compare optional bounded compositor timing
 against that baseline at the same headset refresh and game resolution. Record
 missing timing observations as gaps. Compare app repeats, compositor drops or
 reprojection, and capture age before deciding which stage to investigate.
-[Pacing gate](../VALIDATION.md#release-qualification).
+[Pacing evidence](../VALIDATION.md#distribution-and-pacing).
 
 ## Chrome Engine 5 — Call of Juarez: Gunslinger VR
 
