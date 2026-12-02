@@ -1,6 +1,6 @@
 # Call of Juarez VR gameplay guide
 
-This guide covers the original 2006 campaign in Call of Juarez VR 1.0.0 through
+This guide covers the original 2006 campaign in Call of Juarez VR through
 SteamVR (OpenVR) in D3D9. Action names come first, with the default PS VR2 Sense
 control in parentheses. Use your own SteamVR binding when it differs.
 [Controller profiles](CONTROLLER_PROFILES.md) · [Installation and startup](README.txt)
@@ -270,8 +270,8 @@ Residual camera motion and precise reticle alignment remain open.
 
 ## Manual reload
 
-The 1.0.0 installer enables Schofield motion (`SchofieldMotion`) and Winchester
-receiver loading (`WinchesterReceiver`) with manual reload (`ManualReload`).
+The player installer enables Schofield motion and Winchester receiver loading
+with manual reload.
 Fresh installs default to manual reload and updates keep the installed choice.
 **Options > Game > VR manual reload** offers **Install default**, **Off** and
 **On**. **On** requires a verified manual-capable install. Choose **OK** to
@@ -312,6 +312,10 @@ apply. If a reload prevents progress, use the
 | **Henry 1863** | Equip the modern Henry in the right hand, with the left hand free. Use the grip target and insert one rifle round with L2, up to twelve. Wait for the native loading pause before each new round. |
 
 ### Winchester and scoped Winchester receiver
+
+Enable **Weapon Guides** to see green readiness. With guides off, wait for
+the native loading animation to finish and the rifle to return to its
+loading pause before releasing the cartridge.
 
 1. Release left-hand support. With the rifle in the right hand and the other
    hand empty, press **Reload (Square)** after releasing R2. If you press in the

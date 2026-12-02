@@ -35,8 +35,8 @@ INSTALL / UPDATE
 3. Start SteamVR manually BEFORE Install/update for Auto/percentage profiles.
    Auto is the default when no resolution preference is saved.
 4. Double-click CoJ-VR.cmd to open the graphical installer. It looks for the
-   original Call of Juarez (Steam AppID 3020 or registered GOG installation), including additional Steam
-   libraries and a different install-folder name recorded in its Steam manifest.
+   original Call of Juarez (Steam AppID 3020 or registered GOG installation),
+   including additional Steam libraries and the folder named in the Steam manifest.
    If several installations are found, select the intended folder from the game
    directory dropdown. Use Find game to scan again, or Browse if no folder is
    detected. A folder containing CoJ.exe and ChromeEngine3.dll shows a green
@@ -45,10 +45,8 @@ INSTALL / UPDATE
    Click Verify package, then Install / update. Ordinary stereo, independent
    hands, native torso/legs and physical Hands combat are enabled. Manual reload
    starts on for new installations; updates retain the installed on/off choice.
-   The Western-style header depicts a drawn frontier landscape; the package does
-   not include original game artwork. All six actions run in the same window,
-   with progress and command output shown below the settings. The installer
-   does not start SteamVR or Call of Juarez for you.
+   The installer shows progress below the settings. Start SteamVR and the game
+   manually.
 5. Installation prepares the first session using the saved resolution profile.
    To change it, select Preserve, Auto, 75%, 100%, 125% or Manual (per-eye
    width/height) under Resolution, then click Save resolution choice. Click

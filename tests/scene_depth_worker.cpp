@@ -27,6 +27,8 @@ float Half(std::uint16_t x){
     if(e==31)return std::nanf("");
     return (x&0x8000?-1.F:1.F)*(e?std::ldexp(1.F+m/1024.F,e-15):std::ldexp(float(m),-24));
 }
+struct MissingDepthCapability {};
+
 struct Producer {
     ComPtr<IDirect3D9Ex> api;
     ComPtr<IDirect3DDevice9Ex> device;
@@ -46,6 +48,9 @@ struct Producer {
             &pp,nullptr,&device),"create source HAL");
         const d::D3D9SampledDepthConfig config{size,height,D3DFMT_A16B16G16R16F,D3DFMT_D24X8,
             D3DMULTISAMPLE_NONE,0,1,true};
+        const auto support = d::D3D9SampledDepthCapture::CheckSupport(device.Get(), config);
+        if (support == D3DERR_NOTAVAILABLE) throw MissingDepthCapability{};
+        Check(support, "source INTZ/D24X8/FP16 capability");
         Check(capture.Initialize(device.Get(),config),"source INTZ/FP16 init");
         Check(device->CreateTexture(size,height,1,D3DUSAGE_RENDERTARGET,config.native_color_format,
             D3DPOOL_DEFAULT,&color,nullptr),"native scene color");
@@ -429,4 +434,7 @@ int wmain(int argc,wchar_t** argv){try{
     QueuedStop();WorkerExtentTransitions();WorkerModeTransitions();WorkerRestartCancellation();
     if(argc==2)RealWorker(argv[1]);else Require(argc==1,"unexpected arguments");
     std::cout<<"Persistent worker lifecycle/authority/source retirement tests passed. No game/headset qualification.\n";return 0;
+}catch(const MissingDepthCapability&){
+    std::cout << "SKIP: source INTZ/D24X8/FP16 capability unavailable\n";
+    return 77;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

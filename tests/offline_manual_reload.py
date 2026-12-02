@@ -22,6 +22,12 @@ except ModuleNotFoundError:
 
 
 class OfflineManualReloadTests(unittest.TestCase):
+    def exact_archive(self):
+        for path in (ARCHIVE, ARCHIVE.with_name('code.cojvr-backup.pak')):
+            if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == production.PAK_SHA256:
+                return path
+        self.skipTest('Exact original game archive unavailable')
+
     def factory(self, weapon):
         self.assertIsNotNone(lab, 'Missing isolated offline manual reload factory')
         return lab.patch_offline_classes(original('ArmedPlayerBeing'), original('StateMashine'), weapon)
@@ -161,9 +167,7 @@ class OfflineManualReloadTests(unittest.TestCase):
 
     def test_lab_export_is_local_new_directory_and_never_installs_archive(self):
         self.assertIsNotNone(lab)
-        source = next((p for p in (ARCHIVE, ARCHIVE.with_name('code.cojvr-backup.pak'))
-                       if p.exists() and hashlib.sha256(p.read_bytes()).hexdigest() == production.PAK_SHA256), None)
-        if source is None: self.skipTest('Exact original game archive unavailable')
+        source = self.exact_archive()
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / 'lab'
             result = lab.export_lab(source, output, 'WeaponRifleWinchester')
@@ -183,8 +187,7 @@ class OfflineManualReloadTests(unittest.TestCase):
     def test_indexed_cycle_export_requires_explicit_optin_and_preserves_originals(self):
         self.assertIn('indexed_body_cycle',inspect.signature(lab.export_lab).parameters,
                       'Missing explicit non-installable indexed cycle export')
-        source=ARCHIVE.with_name('code.cojvr-backup.pak')
-        if not source.exists():source=ARCHIVE
+        source = self.exact_archive()
         before=hashlib.sha256(source.read_bytes()).hexdigest()
         self.assertEqual(before,production.PAK_SHA256)
         with tempfile.TemporaryDirectory() as temp:
@@ -211,8 +214,7 @@ class OfflineManualReloadTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(),before)
 
     def test_cli_indexed_cycle_optin_exports_only_class_bins_and_manifest(self):
-        source=ARCHIVE.with_name('code.cojvr-backup.pak')
-        if not source.exists():source=ARCHIVE
+        source = self.exact_archive()
         with tempfile.TemporaryDirectory() as temp:
             output=Path(temp)/'lab'
             base=[sys.executable,'-B',str(Path(__file__).resolve().parents[1]/'tools/coj_offline_manual_reload.py'),

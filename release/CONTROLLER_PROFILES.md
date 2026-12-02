@@ -1,6 +1,6 @@
 # Controller profiles
 
-These are the bundled defaults for Call of Juarez VR 1.0.0 on Windows
+These are the bundled defaults for Call of Juarez VR on Windows
 with SteamVR (OpenVR) and the original Call of Juarez (2006) in D3D9 mode.
 The operator completed the campaign using PS VR2 Sense, the reference
 controller profile. The other four profiles are experimental. Host tests
@@ -92,10 +92,10 @@ for interactions, equipment, firing and progression.
   and quickdraw rules. During a duel, the right stick or pad handles the
   duel's draw, raise and aim inputs alongside the tracked right-hand gesture.
 
-## Motion features in the 1.0.0 player install
+## Motion features in the player install
 
-With manual reload installed, 1.0.0 includes Schofield motion reload and the
-Winchester receiver reload. Start with the profile's Reload control. The
+With manual reload installed, the player package includes Schofield motion
+reload and Winchester receiver reload. Start with the profile's Reload control. The
 Schofield uses wrist gestures for ejection and closure. On an eligible
 Winchester, the empty support hand can prepare the next round during the
 receiver animation. **Options > Game > VR manual reload > Off** selects
