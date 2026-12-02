@@ -11,6 +11,7 @@
 #include "games/call_of_juarez/focus_zoom.hpp"
 #include "games/call_of_juarez/motion_reload_owner.hpp"
 #include "games/call_of_juarez/reload_geometry.hpp"
+#include "games/call_of_juarez/revolver_flourish.hpp"
 #include "games/call_of_juarez/winchester_loading_geometry.hpp"
 #include "games/call_of_juarez/long_gun_observer.hpp"
 #include "games/call_of_juarez/long_gun_fire.hpp"
@@ -357,6 +358,13 @@ public:
         const ElementWorldBasisTarget& mapped_support,std::string* error=nullptr) noexcept;
     [[nodiscard]] bool VerifyTrackedWeapon(int hand, bool& active,
         std::string* error = nullptr) noexcept;
+    [[nodiscard]] std::uint32_t ObserveRevolverFlourishOwner(int hand,
+        std::uint64_t player) noexcept;
+    [[nodiscard]] std::optional<RevolverFlourishVisualMap> PrepareRevolverFlourish(
+        int hand, RevolverFlourishPose pose) noexcept;
+    [[nodiscard]] bool ApplyRevolverFlourish(int hand, const RevolverFlourishVisualMap& map) noexcept;
+    [[nodiscard]] bool VerifyRevolverFlourish(int hand, const RevolverFlourishVisualMap& map) noexcept;
+    [[nodiscard]] bool RestoreRevolverFlourishes() noexcept;
     [[nodiscard]] bool RestoreTrackedHands(std::string* error = nullptr) noexcept;
     [[nodiscard]] bool VerifyTrackedHand(int hand, bool& active, std::string* error = nullptr) noexcept;
     void OnVisualBodyOffsetRestored(cojvr::runtime::Vec3 removed_offset) noexcept;
@@ -673,6 +681,9 @@ public:
 
     [[nodiscard]] bool player_available() const noexcept { return being_ != nullptr; }
     [[nodiscard]] std::uint64_t being_generation() const noexcept { return being_generation_; }
+    // Read-only identity check against the active campaign module. Does not
+    // replace the cached player, even while a body restore lease is retained.
+    [[nodiscard]] bool MatchesActiveCampaignBeing(std::uint64_t generation) noexcept;
     // Game-thread camera/body transactions retain this bridge's actor GlobalRef.
     // Replacement/clear/reset are quarantined until every verified restore releases.
     [[nodiscard]] bool RetainBodyRestoreOwner(std::uint64_t generation) noexcept;
@@ -689,6 +700,7 @@ private:
     [[nodiscard]] bool EnsureVm(std::string* error) noexcept;
     [[nodiscard]] bool EnsureSession(void* env, std::string* error) noexcept;
     [[nodiscard]] bool EnsureCampaignAccess(void* env, std::string* error) noexcept;
+    [[nodiscard]] void* ReadCampaignBeing(void* env, std::string* error) noexcept;
     [[nodiscard]] bool TryResolveCampaignBeing(void* env, std::string* error) noexcept;
     [[nodiscard]] bool ResolveBeingMethods(
         void* env, void* local_being, std::string* error) noexcept;
@@ -767,6 +779,8 @@ private:
         std::vector<ElementWorldBasisTarget> natural;
         std::vector<ElementWorldBasisTarget> targets;
         TrackedWeaponFramePlan plan{};
+        bool flourish_applied = false;
+        std::vector<ElementWorldBasisTarget> flourish_preimage;
         JavaPlayerPosition actor_at_capture{};
         int barrel_element = -1;
         // Nonnegative only for the qualified exact-bow root fallback. Retain
@@ -780,6 +794,8 @@ private:
         bool applied = false;
     };
     bool ValidateTrackedBowOwner(int hand, std::string* error) noexcept;
+    bool WriteRevolverFlourishFrames(int hand, const RevolverFlourishVisualMap* map) noexcept;
+    bool VerifyRevolverFlourishFrames(int hand, const RevolverFlourishVisualMap* map) noexcept;
     int ReadHeldBibleMount(int hand,void* expected) noexcept;
     bool ValidateTrackedLongGunOwner(int hand,bool mapped_support,std::string* error) noexcept;
     bool CaptureTrackedWeapon(int hand, cojvr::runtime::Vec3 wrist, cojvr::runtime::Vec3 grip,

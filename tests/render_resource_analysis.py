@@ -651,6 +651,76 @@ class HudBatchAnalysisTests(unittest.TestCase):
         self.assertEqual(hud['passes'][0]['nativeGeneration'],1)
         self.assertEqual(hud['passes'][0]['continuityEpoch'],4)
 
+    def test_batch_targets_correlate_only_with_exact_natural_pass(self):
+        event=hud_pass();event['continuityEpoch']=1
+        event['records'][0]['repeat']=2
+        event['records'][1]['ordinal']=3
+        event.update(draws=3,samples=3)
+        event['records'][1]['rt0']['object']=41
+        event['records'][1]['rt0']['surface']=41
+        _,hud=self.component(with_hud([event],source=with_sprites()))
+        correlation=hud['targetCorrelation']
+        self.assertEqual(correlation['status'],'observed',correlation['errors'])
+        self.assertFalse(correlation['lifetimeQualified'])
+        match=correlation['matches'][0]
+        self.assertEqual(match['pass'],7)
+        self.assertEqual(match['target'],40)
+        self.assertEqual(match['drawCounts'],dict(sameTarget=2,otherTarget=1,descriptorMismatch=0))
+        self.assertEqual([r['targetRelation'] for r in match['records']],['sameTarget','otherTarget'])
+
+    def test_batch_target_correlation_keeps_independent_sampling_and_conflicts(self):
+        event=hud_pass();event['continuityEpoch']=1
+        _,hud=self.component(with_hud([event]))
+        self.assertEqual(hud['targetCorrelation']['status'],'incomplete')
+        self.assertEqual(hud['targetCorrelation']['unmatchedPasses'],[7])
+        self.assertEqual(hud['status'],'observed')
+        for key,value in [('continuityEpoch',2),('present',13),('frame',10),
+                          ('nativeGeneration',2),('spriteOwner',113),('flushOwner',129)]:
+            with self.subTest(key=key):
+                changed=copy.deepcopy(event);changed[key]=value
+                if key=='nativeGeneration': changed['continuityEpoch']=2
+                if key=='spriteOwner':
+                    changed['spriteEndOwner']=value;changed['records'][0]['nativeOwner']=value
+                if key=='flushOwner':
+                    changed['flushEndOwner']=value;changed['records'][1]['nativeOwner']=value
+                _,hud=self.component(with_hud([changed],source=with_sprites()))
+                self.assertEqual(hud['status'],'observed',hud['errors'])
+                self.assertEqual(hud['targetCorrelation']['status'],'incomplete')
+                self.assertEqual(hud['targetCorrelation']['matches'],[])
+                self.assertTrue(hud['targetCorrelation']['errors'])
+
+    def test_batch_target_correlation_descriptor_and_log_order(self):
+        event=hud_pass();event['continuityEpoch']=1
+        event['records'][1]['rt0']['format']=22
+        source=with_sprites()
+        # Producer emits the completed batch before the sampled flush_end row.
+        lines=source.splitlines()
+        index=next(i for i,row in enumerate(lines) if 'stage=flush_end' in row)
+        row='hud_batch_probe: '+json.dumps(event)
+        lines.insert(index,row)
+        _,hud=self.component('\n'.join(lines))
+        match=hud['targetCorrelation']['matches'][0]
+        self.assertEqual(match['drawCounts'],dict(sameTarget=1,otherTarget=0,descriptorMismatch=1))
+        self.assertEqual(match['records'][1]['targetRelation'],'descriptorMismatch')
+        lines.remove(row)
+        index=next(i for i,line in enumerate(lines) if 'stage=sprites_begin' in line)
+        lines.insert(index,row)
+        _,hud=self.component('\n'.join(lines))
+        self.assertEqual(hud['targetCorrelation']['status'],'incomplete')
+        self.assertEqual(hud['targetCorrelation']['matches'],[])
+
+    def test_batch_target_correlation_reports_partial_overlap(self):
+        matched=hud_pass();matched['continuityEpoch']=1
+        unmatched=copy.deepcopy(matched);unmatched['pass']=8
+        _,hud=self.component(with_hud([matched,unmatched],source=with_sprites()))
+        correlation=hud['targetCorrelation']
+        self.assertEqual(hud['status'],'observed')
+        self.assertEqual(correlation['status'],'incomplete')
+        self.assertEqual(correlation['unmatchedPasses'],[8])
+        self.assertEqual([p['pass'] for p in correlation['matches']],[7])
+        self.assertFalse(correlation['captureAdmitted'])
+        self.assertFalse(correlation['occlusionAdmitted'])
+
     def test_absent_rows_preserve_existing_components(self):
         baseline=a.analyze(with_hud([],source=with_sprites()))
         report,hud=self.component(with_hud(source=with_sprites()))

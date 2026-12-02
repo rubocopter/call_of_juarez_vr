@@ -45,7 +45,9 @@
     {"name": "/actions/gameplay/in/equipment_4", "type": "boolean", "requirement": "optional"},
     {"name": "/actions/gameplay/in/equipment_5", "type": "boolean", "requirement": "optional"},
     {"name": "/actions/gameplay/in/equipment_6", "type": "boolean", "requirement": "optional"},
-    {"name": "/actions/gameplay/in/weapon_radial", "type": "boolean", "requirement": "optional"}
+    {"name": "/actions/gameplay/in/weapon_radial", "type": "boolean", "requirement": "optional"},
+    {"name": "/actions/gameplay/in/flourish_touch_left", "type": "boolean", "requirement": "optional"},
+    {"name": "/actions/gameplay/in/flourish_touch_right", "type": "boolean", "requirement": "optional"}
   ],
   "action_sets": [
     {"name": "/actions/global", "usage": "leftright"},
@@ -123,7 +125,9 @@
       "/actions/gameplay/in/equipment_4": "Equipment 4",
       "/actions/gameplay/in/equipment_5": "Equipment 5",
       "/actions/gameplay/in/equipment_6": "Equipment 6",
-      "/actions/gameplay/in/weapon_radial": "Weapon radial"
+      "/actions/gameplay/in/weapon_radial": "Weapon radial",
+      "/actions/gameplay/in/flourish_touch_left": "Left revolver flourish touch",
+      "/actions/gameplay/in/flourish_touch_right": "Right revolver flourish touch"
     },
     {
       "language_tag": "es_ES",
@@ -174,7 +178,9 @@
       "/actions/gameplay/in/equipment_4": "Seleccionar equipo 4",
       "/actions/gameplay/in/equipment_5": "Seleccionar equipo 5",
       "/actions/gameplay/in/equipment_6": "Seleccionar equipo 6",
-      "/actions/gameplay/in/weapon_radial": "Rueda de armas"
+      "/actions/gameplay/in/weapon_radial": "Rueda de armas",
+      "/actions/gameplay/in/flourish_touch_left": "Giro del revólver izquierdo por contacto",
+      "/actions/gameplay/in/flourish_touch_right": "Giro del revólver derecho por contacto"
     }
   ]
 }

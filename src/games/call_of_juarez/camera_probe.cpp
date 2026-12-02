@@ -1,6 +1,7 @@
 #include "games/call_of_juarez/camera_probe.hpp"
 #include "games/call_of_juarez/dynamite_motion.hpp"
 #include "games/call_of_juarez/body_adapter.hpp"
+#include "games/call_of_juarez/physical_walk_pose.hpp"
 #include "games/call_of_juarez/java_player_bridge.hpp"
 #include "games/call_of_juarez/native_fx_probe.hpp"
 #include "games/call_of_juarez/ppfx_resource_observation.hpp"
@@ -10,6 +11,7 @@
 #include "games/call_of_juarez/motion_reload_adapter.hpp"
 #include "games/call_of_juarez/manual_reload_session.hpp"
 #include "games/call_of_juarez/reload_cartridge_appearance.hpp"
+#include "games/call_of_juarez/revolver_flourish.hpp"
 #include "games/call_of_juarez/schofield_chamber_guide.hpp"
 #include "games/call_of_juarez/manual_reload_settings.hpp"
 #include "games/call_of_juarez/reload_pinch_pose.hpp"
@@ -154,6 +156,30 @@ cojvr::runtime::BodyTracker g_body_tracker;
 JavaPlayerBridge g_java_player_bridge;
 CoJDynamiteTrace g_dynamite_trace{};
 CoJDynamiteMotion g_dynamite_motion{};
+struct RevolverFlourishHand {
+    RevolverFlourishClock clock;
+    RevolverFlourishGesture gesture{};
+    std::uint32_t owner = 0;
+    std::uint64_t player = 0, context = 0, input_generation = 0;
+    std::uint64_t feedback_owner = 0;
+    double feedback_until = 0.0;
+    bool playing = false;
+
+    void Reset() noexcept {
+        clock.reset();
+        gesture.Reset();
+        owner = 0;
+        player = context = input_generation = 0;
+        feedback_owner = 0;
+        feedback_until = 0.0;
+        playing = false;
+    }
+};
+RevolverFlourishHand g_revolver_flourish[2]{
+    {RevolverFlourishClock{runtime::UiHapticHand::right}},
+    {RevolverFlourishClock{runtime::UiHapticHand::left}},
+};
+std::uint64_t g_revolver_flourish_feedback_epoch = 0;
 cojvr::runtime::GameplayControlMapper g_gameplay_controls;
 CoJContextualShoulderState g_contextual_shoulder;
 CoJMountedInputComfort g_mounted_input;
@@ -767,6 +793,22 @@ bool ReadString(
     } catch (...) {
         return false;
     }
+}
+
+bool ReadPhysicalWalkProfilePath(std::string_view text,std::string& value) noexcept {
+    const auto offset=ValueOffset(text,"physicalWalkProfilePath");
+    if(!offset)return true;
+    if(*offset>=text.size()||text[*offset]!='"')return false;
+    const auto end=text.find('"',*offset+1);
+    if(end==std::string_view::npos||end-*offset-1>1024)return false;
+    const auto path=text.substr(*offset+1,end-*offset-1);
+    // The local diagnostic script supplies an absolute UTF-8 path with forward slashes.
+    if(std::any_of(path.begin(),path.end(),[](unsigned char c){return c<32||c=='\\';}))return false;
+    try{
+        if(!path.empty()&&!std::filesystem::path(std::u8string(path.begin(),path.end())).is_absolute())return false;
+        value.assign(path);
+        return true;
+    }catch(...){return false;}
 }
 
 bool VerifyManualReloadArchive(const runtime::HostIdentity& host) noexcept {
@@ -2344,6 +2386,98 @@ BodyActorObservation ObserveBodyActorBoundary(
     return after;
 }
 
+cojvr::runtime::Vec3 RuntimeVector(JavaPlayerPosition value) noexcept;
+
+constexpr std::array kLowerBodyRenderElementNames{
+    "Bip01 Pelvis", "Bip01 L Thigh", "Bip01 L Calf", "Bip01 L Foot", "Bip01 L Toe0",
+    "Bip01 R Thigh", "Bip01 R Calf", "Bip01 R Foot", "Bip01 R Toe0",
+};
+unsigned g_lower_body_render_probe_budget = 16;
+
+struct LowerBodyRenderProbe {
+    std::uint64_t being_generation = 0;
+    std::array<int, kLowerBodyRenderElementNames.size()> elements{};
+};
+
+LowerBodyRenderProbe ResolveLowerBodyRenderBinding(std::uint64_t eligible_generation) noexcept {
+    if (!eligible_generation || eligible_generation != g_java_player_bridge.being_generation()) return {};
+    if (!g_java_player_bridge.MatchesActiveCampaignBeing(eligible_generation)) return {};
+    LowerBodyRenderProbe probe{};
+    for (std::size_t i = 0; i < probe.elements.size(); ++i) {
+        auto end = probe.elements.begin() + i;
+        if (!g_java_player_bridge.TryGetMeshElementByName(kLowerBodyRenderElementNames[i], *end) ||
+            std::find(probe.elements.begin(), end, *end) != end ||
+            eligible_generation != g_java_player_bridge.being_generation())
+            return {};
+    }
+    if (!g_java_player_bridge.MatchesActiveCampaignBeing(eligible_generation)) return {};
+    probe.being_generation = eligible_generation;
+    return probe;
+}
+
+LowerBodyRenderProbe BeginLowerBodyRenderProbe(
+    bool enabled, const CameraStereoFrameSample& sample, std::uint64_t frame,
+    std::uint64_t eligible_generation) noexcept {
+    // Four consecutive observations every four ordinary sampling intervals.
+    // Keep the process-wide attempt budget and leave other diagnostics sparse.
+    const auto burst_offset = frame % 360;
+    if (!enabled || !g_lower_body_render_probe_budget || burst_offset < 90 || burst_offset > 93 ||
+        !sample.hmd_pose.sequence || !sample.render_device_identity || !sample.render_device_generation)
+        return {};
+    if(!eligible_generation||eligible_generation!=g_java_player_bridge.being_generation())return {};
+    --g_lower_body_render_probe_budget;
+    return ResolveLowerBodyRenderBinding(eligible_generation);
+}
+
+std::optional<std::array<ElementWorldBasisTarget, kLowerBodyRenderElementNames.size()>>
+ReadLowerBodyRenderFrames(const LowerBodyRenderProbe& probe) noexcept {
+    if (!g_java_player_bridge.MatchesActiveCampaignBeing(probe.being_generation))
+        return std::nullopt;
+    std::array<ElementWorldBasisTarget, kLowerBodyRenderElementNames.size()> frames{};
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        JavaPlayerPosition position{}, up{}, forward{};
+        if (!g_java_player_bridge.TryGetElementWorldBasis(probe.elements[i], position, up, forward) ||
+            !std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z) ||
+            probe.being_generation != g_java_player_bridge.being_generation())
+            return std::nullopt;
+        frames[i] = {RuntimeVector(position), RuntimeVector(up), RuntimeVector(forward), true};
+    }
+    if (!g_java_player_bridge.MatchesActiveCampaignBeing(probe.being_generation))
+        return std::nullopt;
+    return frames;
+}
+
+void ObserveLowerBodyRenderProbe(const LowerBodyRenderProbe& probe,
+    const CameraStereoFrameSample& sample, std::uint64_t frame, const char* stage,
+    bool body_restore_faulted = false) noexcept {
+    if (!probe.being_generation) return;
+    const auto frames = ReadLowerBodyRenderFrames(probe);
+    try {
+        std::ostringstream detail;
+        detail << std::setprecision(std::numeric_limits<float>::max_digits10)
+               << "frame_sequence=" << frame << ";pose_sequence=" << sample.hmd_pose.sequence
+               << ";device_at_frame_start=" << sample.render_device_identity
+               << ";device_generation_at_frame_start=" << sample.render_device_generation
+               << ";being_generation=" << probe.being_generation << ";stage=" << stage
+               << ";read_only=true;body_restore_faulted=" << body_restore_faulted;
+        if (frames) {
+            const auto vector = [&](runtime::Vec3 value) {
+                detail << ',' << value.x << ',' << value.y << ',' << value.z;
+            };
+            detail << ";pelvis_and_legs=";
+            for (std::size_t i = 0; i < frames->size(); ++i) {
+                if (i) detail << '|';
+                const auto& element = (*frames)[i];
+                detail << probe.elements[i];
+                vector(element.position);
+                vector(element.up);
+                vector(element.forward);
+            }
+        }
+        EmitEvent("body_lower_render_probe", frames ? "observed" : "unavailable", detail.str());
+    } catch (...) {} // The observation cannot interfere with stereo restoration.
+}
+
 void ObservePlayerSkeleton(
     const std::uint64_t frame_sequence,
     const JavaPlayerPosition position) noexcept {
@@ -2414,6 +2548,346 @@ cojvr::runtime::Vec3 RuntimeVector(const JavaPlayerPosition value) noexcept {
 
 JavaPlayerPosition JavaVector(const cojvr::runtime::Vec3 value) noexcept {
     return {value.x, value.y, value.z};
+}
+
+using LowerBodyLegFrames = std::array<ElementWorldBasisTarget, kLowerBodyRenderElementNames.size()-1>;
+
+struct AppliedLowerBodyPose {
+    LowerBodyRenderProbe binding{};
+    LowerBodyLegFrames natural{};
+    JavaPlayerPosition actor_at_capture{};
+    bool active=false;
+    bool faulted=false;
+};
+AppliedLowerBodyPose g_lower_body_pose{};
+
+bool ValidLowerBodyFrame(const ElementWorldBasisTarget& frame) noexcept {
+    const auto finite=[](const runtime::Vec3& v) noexcept {
+        return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z);
+    };
+    const auto dot=[](const runtime::Vec3& a,const runtime::Vec3& b) noexcept {
+        return a.x*b.x+a.y*b.y+a.z*b.z;
+    };
+    return frame.valid&&finite(frame.position)&&finite(frame.up)&&finite(frame.forward)&&
+        std::fabs(dot(frame.up,frame.up)-1.F)<.002F&&
+        std::fabs(dot(frame.forward,frame.forward)-1.F)<.002F&&
+        std::fabs(dot(frame.up,frame.forward))<.002F;
+}
+
+bool ReadRetainedLowerBodyFrame(const LowerBodyRenderProbe& binding,std::size_t leg,
+    ElementWorldBasisTarget& frame) noexcept {
+    if(binding.being_generation!=g_java_player_bridge.being_generation())return false;
+    JavaPlayerPosition p{},u{},f{};
+    if(!g_java_player_bridge.TryGetElementWorldBasis(binding.elements[leg+1],p,u,f)||
+        binding.being_generation!=g_java_player_bridge.being_generation())return false;
+    frame={RuntimeVector(p),RuntimeVector(u),RuntimeVector(f),true};
+    return ValidLowerBodyFrame(frame);
+}
+
+bool WriteRetainedLowerBodyFrames(const LowerBodyRenderProbe& binding,const LowerBodyLegFrames& frames) noexcept {
+    // The native setter invalidates descendants. Always write each thigh,
+    // calf, foot and toe in that order; verify after the entire chain.
+    bool ok=true;
+    for(std::size_t i=0;i<frames.size();++i){
+        if(binding.being_generation!=g_java_player_bridge.being_generation())return false;
+        const auto& f=frames[i];
+        if(!g_java_player_bridge.TrySetElementWorldBasis(binding.elements[i+1],
+            JavaVector(f.up),JavaVector(f.forward),JavaVector(f.position)))ok=false;
+    }
+    const auto close=[](const runtime::Vec3& a,const runtime::Vec3& b,float tolerance) noexcept {
+        return std::hypot(a.x-b.x,a.y-b.y,a.z-b.z)<=tolerance;
+    };
+    for(std::size_t i=0;i<frames.size();++i){
+        ElementWorldBasisTarget actual{};
+        if(!ReadRetainedLowerBodyFrame(binding,i,actual)||
+            !close(actual.position,frames[i].position,.1F)||
+            !close(actual.up,frames[i].up,.02F)||
+            !close(actual.forward,frames[i].forward,.02F))ok=false;
+    }
+    return ok;
+}
+
+bool RestoreLowerBodyRenderPose(runtime::Vec3 removed_pelvis_offset={}) noexcept {
+    auto& tx=g_lower_body_pose;
+    if(!tx.active)return true;
+    JavaPlayerPosition actor{};
+    if(tx.binding.being_generation!=g_java_player_bridge.being_generation()||
+        !g_java_player_bridge.TryGetPosition(actor)||
+        !std::isfinite(actor.x)||!std::isfinite(actor.y)||!std::isfinite(actor.z)){
+        tx.faulted=true;return false;
+    }
+    auto rebased=tx.natural;
+    for(auto& f:rebased){
+        f.position.x+=actor.x-tx.actor_at_capture.x-removed_pelvis_offset.x;
+        f.position.y+=actor.y-tx.actor_at_capture.y-removed_pelvis_offset.y;
+        f.position.z+=actor.z-tx.actor_at_capture.z-removed_pelvis_offset.z;
+        if(!ValidLowerBodyFrame(f)){tx.faulted=true;return false;}
+    }
+    if(!WriteRetainedLowerBodyFrames(tx.binding,rebased)||
+        !g_java_player_bridge.ReleaseBodyRestoreOwner(tx.binding.being_generation)){
+        tx.faulted=true;return false;
+    }
+    tx.active=false;
+    return true;
+}
+
+// Render-scoped writer; live use is restricted to the explicit local experiment.
+bool ApplyLowerBodyRenderPose(const LowerBodyRenderProbe& binding,
+    const LowerBodyLegFrames& targets) noexcept {
+    auto& tx=g_lower_body_pose;
+    if(tx.active||!g_room_scale_body_offset.active||g_room_scale_body_offset.faulted||
+        !binding.being_generation||binding.being_generation!=g_room_scale_body_offset.being_generation||
+        binding.elements[0]!=g_room_scale_body_offset.pelvis_element||
+        (tx.faulted&&tx.binding.being_generation==binding.being_generation))return false;
+    for(std::size_t i=0;i<binding.elements.size();++i){
+        const auto end=binding.elements.begin()+i;
+        if(binding.elements[i]<0||std::find(binding.elements.begin(),end,binding.elements[i])!=end)return false;
+    }
+    for(const auto& f:targets)if(!ValidLowerBodyFrame(f))return false;
+    const auto frames=ReadLowerBodyRenderFrames(binding);
+    if(!frames||!ValidLowerBodyFrame((*frames)[0]))return false;
+    AppliedLowerBodyPose next{};next.binding=binding;
+    for(std::size_t i=0;i<next.natural.size();++i){
+        next.natural[i]=(*frames)[i+1];
+        if(!ValidLowerBodyFrame(next.natural[i]))return false;
+    }
+    if(!g_java_player_bridge.TryGetPosition(next.actor_at_capture)||
+        !std::isfinite(next.actor_at_capture.x)||!std::isfinite(next.actor_at_capture.y)||
+        !std::isfinite(next.actor_at_capture.z)||
+        !g_java_player_bridge.MatchesActiveCampaignBeing(binding.being_generation)||
+        !g_java_player_bridge.RetainBodyRestoreOwner(binding.being_generation))return false;
+    next.active=true;tx=next;
+    if(WriteRetainedLowerBodyFrames(binding,targets)&&
+        g_java_player_bridge.MatchesActiveCampaignBeing(binding.being_generation))return true;
+    (void)RestoreLowerBodyRenderPose();
+    return false;
+}
+
+enum class PhysicalWalkDirection { none, forward, backward, left, right };
+
+struct PhysicalWalkPhaseSample {
+    PhysicalWalkDirection direction=PhysicalWalkDirection::none;
+    float right_cm=0, forward_cm=0, speed_mps=0;
+    double distance_cm=0, phase=0;
+    bool fresh=false, discontinuity=false, direction_changed=false;
+};
+
+struct PhysicalWalkPhaseTracker {
+    runtime::Vec3 previous_position{};
+    std::uint64_t frame=0, pose=0, time_us=0, generation=0, context=0, recenter=0;
+    PhysicalWalkDirection direction=PhysicalWalkDirection::none;
+    double distance_cm=0;
+
+    PhysicalWalkPhaseSample Update(const runtime::Pose& head,const CameraProbeBasis& tracking,
+        const CameraProbeBasis& body,std::uint64_t next_frame,std::uint64_t next_pose,
+        std::uint64_t now,std::uint64_t actor,std::uint64_t native_context,
+        std::uint64_t recenter_sequence,bool eligible) noexcept {
+        PhysicalWalkPhaseSample out{};
+        const auto p=head.position;
+        if(!eligible||!head.position_valid||!head.orientation_valid||!actor||!native_context||
+            !next_frame||!next_pose||!now||!recenter_sequence||
+            !std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z)||
+            !IsCameraProbeBasisRigidRightHanded(tracking)||!IsCameraProbeBasisRigidRightHanded(body)){
+            *this={};return out;
+        }
+        const bool same_owner=frame&&next_frame==frame+1&&generation==actor&&
+            context==native_context&&recenter==recenter_sequence&&next_pose>=pose&&now>time_us;
+        if(same_owner&&next_pose==pose&&now-time_us<=150000){
+            frame=next_frame;out.direction=direction;out.distance_cm=distance_cm;
+            const double cycle=(direction==PhysicalWalkDirection::left||direction==PhysicalWalkDirection::right)?451.025:234.475;
+            out.phase=std::fmod(distance_cm,cycle)/cycle;
+            return out;
+        }
+        const auto anchor=[&]() noexcept {
+            previous_position=p;frame=next_frame;pose=next_pose;time_us=now;
+            generation=actor;context=native_context;recenter=recenter_sequence;
+        };
+        if(!same_owner||next_pose==pose||now-time_us>150000){
+            out.discontinuity=frame!=0;direction=PhysicalWalkDirection::none;distance_cm=0;
+            anchor();return out;
+        }
+        const runtime::Vec3 delta{p.x-previous_position.x,p.y-previous_position.y,p.z-previous_position.z};
+        const double seconds=static_cast<double>(now-time_us)/1000000.0;
+        anchor();
+        bool mapped=false;
+        const auto world=BuildCoJVisualBodyOffset(delta,{tracking.right.x,tracking.right.y,tracking.right.z},
+            {tracking.forward.x,tracking.forward.y,tracking.forward.z},kGameUnitsPerMeter,mapped);
+        if(!mapped){*this={};return out;}
+        const CameraProbeVector world_delta{world.x,world.y,world.z};
+        out.right_cm=Dot(world_delta,body.right);
+        // Tracking -Z and native negative camera forward are physical forward.
+        out.forward_cm=-Dot(world_delta,body.forward);
+        const double step=std::hypot(static_cast<double>(out.right_cm),static_cast<double>(out.forward_cm));
+        out.speed_mps=static_cast<float>(step/(kGameUnitsPerMeter*seconds));
+        out.fresh=true;
+        // Provisional diagnostic speed bounds only. Head translation alone
+        // cannot establish foot contact or distinguish all leans from steps.
+        if(!std::isfinite(out.speed_mps)||out.speed_mps>3.F||out.speed_mps<.12F){
+            out.discontinuity=!std::isfinite(out.speed_mps)||out.speed_mps>3.F;
+            direction=PhysicalWalkDirection::none;distance_cm=0;return out;
+        }
+        const auto next=std::fabs(out.forward_cm)>=std::fabs(out.right_cm)
+            ? (out.forward_cm>=0?PhysicalWalkDirection::forward:PhysicalWalkDirection::backward)
+            : (out.right_cm>=0?PhysicalWalkDirection::right:PhysicalWalkDirection::left);
+        out.direction_changed=direction!=PhysicalWalkDirection::none&&next!=direction;
+        if(next!=direction)distance_cm=0;
+        direction=next;distance_cm+=step;
+        const double cycle=(next==PhysicalWalkDirection::left||next==PhysicalWalkDirection::right)?451.025:234.475;
+        out.direction=direction;out.distance_cm=distance_cm;out.phase=std::fmod(distance_cm,cycle)/cycle;
+        return out;
+    }
+};
+
+PhysicalWalkPhaseTracker g_physical_walk_phase{};
+unsigned g_physical_walk_observation_budget=600;
+unsigned g_physical_walk_pose_budget=3600;
+
+// Physical motion admits the authored gait. Use a separate playback clock
+// so the steps reach the alternating poses at the local stick-walk cadence.
+struct PhysicalWalkPoseClock {
+    PhysicalWalkDirection direction = PhysicalWalkDirection::none;
+    std::uint64_t last_sample = 0, last_motion = 0;
+    double phase = 0.0;
+
+    PhysicalWalkPhaseSample Update(PhysicalWalkPhaseSample sample, std::uint64_t now,
+        bool eligible) noexcept {
+        const auto previous_direction = direction;
+        const bool available = eligible && !sample.discontinuity && now;
+        if (!available ||
+            (last_sample && (now <= last_sample || now-last_sample > 150000))) {
+            *this = {};
+        }
+        if (available && sample.fresh) {
+            if (sample.direction != PhysicalWalkDirection::none) {
+                direction = sample.direction;
+                last_motion = now;
+            } else if (last_motion && now-last_motion > 120000) {
+                direction = PhysicalWalkDirection::none;
+                phase = 0.0;
+            }
+            if (direction != PhysicalWalkDirection::none && last_sample) {
+                // The headset run supplied a native Walk target of 439 cm/s.
+                // The authored forward and lateral clips use different lengths.
+                constexpr double reference_speed_cm_s = 439.353;
+                const double cycle = direction==PhysicalWalkDirection::left ||
+                    direction==PhysicalWalkDirection::right ? 451.025 : 234.475;
+                phase = std::fmod(phase+static_cast<double>(now-last_sample)*
+                    reference_speed_cm_s/(1000000.0*cycle),1.0);
+            }
+            last_sample = now;
+        }
+        sample.direction = direction;
+        sample.direction_changed = previous_direction!=PhysicalWalkDirection::none &&
+            direction!=PhysicalWalkDirection::none && previous_direction!=direction;
+        sample.phase = phase;
+        return sample;
+    }
+};
+PhysicalWalkPoseClock g_physical_walk_pose_clock{};
+
+struct PhysicalWalkPlayback {
+    PhysicalWalkLocals displayed{},transition_origin{};
+    PhysicalWalkDirection direction=PhysicalWalkDirection::none;
+    std::uint64_t previous_time=0,transition_start=0;
+    float weight=0.F;
+    bool Update(const PhysicalWalkTable& table,std::size_t model,const PhysicalWalkPhaseSample& phase,
+        std::uint64_t now,bool eligible) noexcept {
+        if(!eligible||phase.discontinuity||!now||(previous_time&&now<=previous_time)){
+            *this={};return false;
+        }
+        const float dt=previous_time?std::min(.05F,static_cast<float>(now-previous_time)*.000001F):0.F;
+        previous_time=now;
+        constexpr float fade_seconds=.16F;
+        if(phase.direction==PhysicalWalkDirection::none){
+            direction=PhysicalWalkDirection::none;transition_start=0;
+            weight=std::max(0.F,weight-dt/fade_seconds);
+            return weight>0.F;
+        }
+        PhysicalWalkLocals target{};
+        const auto track=static_cast<std::size_t>(phase.direction)-1;
+        if(!table.Sample(model,track,phase.phase,target)){*this={};return false;}
+        if(direction!=phase.direction){
+            transition_origin=displayed;
+            transition_start=weight>0.F?now:0;
+            direction=phase.direction;
+        }
+        if(transition_start){
+            const float t=std::min(1.F,static_cast<float>(now-transition_start)*.000001F/fade_seconds);
+            displayed=BlendPhysicalWalkLocals(transition_origin,target,t*t*(3.F-2.F*t));
+            if(t>=1.F)transition_start=0;
+        }else displayed=target;
+        weight=std::min(1.F,weight+dt/fade_seconds);
+        return weight>0.F;
+    }
+};
+
+PhysicalWalkTable g_physical_walk_table{};
+PhysicalWalkPlayback g_physical_walk_playback{};
+std::string g_physical_walk_profile_loaded_path{};
+bool g_physical_walk_profile_ready=false;
+bool g_physical_walk_writer_faulted=false;
+LowerBodyRenderProbe g_physical_walk_binding{};
+std::optional<std::size_t> g_physical_walk_model{};
+
+bool PreparePhysicalWalkProfile(const std::string& path,std::uint64_t generation) noexcept {
+    try{
+        if(path.empty())return false;
+        if(path!=g_physical_walk_profile_loaded_path){
+            g_physical_walk_profile_loaded_path=path;
+            g_physical_walk_profile_ready=g_physical_walk_table.Load(std::filesystem::path(std::u8string(path.begin(),path.end())));
+            g_physical_walk_playback={};
+            EmitEvent("body_physical_walk_profile",g_physical_walk_profile_ready?"loaded":"rejected",
+                "local_only=true;source=pinned_original_data0;model_count=2;track_count=4;sample_count=64");
+        }
+        if(!g_physical_walk_profile_ready||g_physical_walk_writer_faulted)return false;
+        if(g_physical_walk_binding.being_generation!=generation){
+            g_physical_walk_playback={};g_physical_walk_model.reset();
+            g_physical_walk_binding=ResolveLowerBodyRenderBinding(generation);
+            if(!g_physical_walk_binding.being_generation)return false;
+            int ray=-1,billy=-1;
+            const bool ray_found=g_java_player_bridge.TryGetMeshElementByName("RayBody",ray)&&ray>=0;
+            const bool billy_found=g_java_player_bridge.TryGetMeshElementByName("BillyBody",billy)&&billy>=0;
+            if(ray_found!=billy_found&&g_java_player_bridge.MatchesActiveCampaignBeing(generation))
+                g_physical_walk_model=ray_found?0U:1U;
+        }
+        return g_physical_walk_model.has_value()&&g_physical_walk_binding.being_generation==generation&&
+            g_physical_walk_binding.elements[0]==g_room_scale_body_offset.pelvis_element&&
+            g_java_player_bridge.MatchesActiveCampaignBeing(generation);
+    }catch(...){return false;}
+}
+
+void ApplyPhysicalWalkExperiment(const std::string& path,const PhysicalWalkPhaseSample& phase,
+    std::uint64_t now,std::uint64_t generation,std::uint64_t frame,bool eligible) noexcept {
+    if(!eligible||!PreparePhysicalWalkProfile(path,generation)){
+        g_physical_walk_playback={};return;
+    }
+    if(!g_physical_walk_playback.Update(g_physical_walk_table,*g_physical_walk_model,phase,now,true))return;
+    const auto natural=ReadLowerBodyRenderFrames(g_physical_walk_binding);
+    PhysicalWalkWorlds targets{};
+    if(!natural||!BuildPhysicalWalkWorlds(*natural,g_physical_walk_playback.displayed,
+        g_physical_walk_playback.weight,targets))return;
+    LowerBodyLegFrames legs{};
+    std::copy(targets.begin()+1,targets.end(),legs.begin());
+    const bool applied=ApplyLowerBodyRenderPose(g_physical_walk_binding,legs);
+    if(!applied)g_physical_walk_writer_faulted=true;
+    if(applied&&!g_physical_walk_pose_budget)return;
+    if(g_physical_walk_pose_budget)--g_physical_walk_pose_budget;
+    try{
+        EmitEvent("body_physical_walk_pose",applied?"applied":"rejected",
+            "frame_sequence="+std::to_string(frame)+";being_generation="+std::to_string(generation)+
+            ";phase="+std::to_string(phase.phase)+";weight="+std::to_string(g_physical_walk_playback.weight)+
+            ";local_only=true;mesh_consumption=unverified;foot_contact=unverified");
+    }catch(...){}
+}
+
+const char* PhysicalWalkTrackName(PhysicalWalkDirection direction) noexcept {
+    switch(direction){
+    case PhysicalWalkDirection::forward:return "Unarmed_WalkForward";
+    case PhysicalWalkDirection::backward:return "Unarmed_WalkBackward";
+    case PhysicalWalkDirection::left:return "Unarmed_WalkLeft";
+    case PhysicalWalkDirection::right:return "Unarmed_WalkRight";
+    default:return "none";
+    }
 }
 
 bool ReadNaturalCameraFrame(
@@ -2587,7 +3061,7 @@ bool ResolveArmElements(const std::uint64_t generation, std::string* error) noex
 bool RestoreRoomScaleBodyOffset(
     const std::uint64_t frame_sequence,
     const char* reason) noexcept {
-    if (!g_room_scale_body_offset.active) return true;
+    if (!g_room_scale_body_offset.active) return RestoreLowerBodyRenderPose();
     std::string error;
     const bool owner_matches = g_room_scale_body_offset.being_generation != 0 &&
         g_room_scale_body_offset.being_generation == g_java_player_bridge.being_generation();
@@ -2613,6 +3087,12 @@ bool RestoreRoomScaleBodyOffset(
         close(position,target,.1F) &&
         close(up,g_room_scale_body_offset.natural_up,.02F) &&
         close(forward,g_room_scale_body_offset.natural_forward,.02F);
+    // The pelvis setter invalidates descendants. Restore the retained leg
+    // preimage after restoring its parent, removing the visual offset once.
+    if (restored && !RestoreLowerBodyRenderPose(tx.applied_world_offset)) {
+        g_physical_walk_writer_faulted = true;
+        restored = false;
+    }
     restored = restored && g_java_player_bridge.ReleaseBodyRestoreOwner(
         g_room_scale_body_offset.being_generation);
     if (!restored) g_room_scale_body_offset.faulted = true;
@@ -6019,6 +6499,15 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
         bool sampled=false;
         ~DynamiteMotionFrame() { if (!sampled) g_dynamite_motion.Reset(); }
     } dynamite_frame;
+    struct RevolverFlourishFrame {
+        bool retained = false;
+        ~RevolverFlourishFrame() {
+            if (retained) return;
+            for (auto& hand : g_revolver_flourish) hand.Reset();
+            if (g_stereo_callbacks.publish_flourish_feedback_owners)
+                g_stereo_callbacks.publish_flourish_feedback_owners(g_stereo_callbacks.context,{});
+        }
+    } flourish_frame;
 
     const CommandSnapshot snapshot = CurrentCommand();
     g_mounted_trace_budget.ObserveEnabled(snapshot.command.movement_trace_enabled);
@@ -7210,9 +7699,10 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
             },context_restored);
             if(!context_restored){reject_render_input_context();return;}
             CoJReloadTraceSnapshot after{};
-            const bool observed=g_java_player_bridge.TryObserveReloadTrace(after,true)&&
+            const bool observed=g_java_player_bridge.TryObserveReloadTrace(after,true,-1,paired_hand,true)&&
                 after.valid&&after.probe_valid&&after.weapon_id==manual_input.native.weapon_id&&
-                after.armed_hand==manual_input.native.armed_hand;
+                after.armed_hand==manual_input.native.armed_hand&&
+                after.support_weapon_id==manual_input.native.support_weapon_id;
             try{
                 EmitEvent("schofield_close","requested",
                     "frame_sequence="+std::to_string(frame_sequence)+
@@ -7223,7 +7713,9 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
                     ";state_observed="+std::to_string(observed)+
                     ";probe_status_after="+std::to_string(observed?after.probe_status:0)+
                     ";ammo_unchanged="+std::to_string(observed&&after.loaded==manual_input.native.loaded&&
-                        after.reserves==manual_input.native.reserves));
+                        after.reserves==manual_input.native.reserves&&
+                        after.support_loaded==manual_input.native.support_loaded&&
+                        after.schofield_spent==manual_input.native.schofield_spent));
             }catch(...){}
         }else (void)g_java_player_bridge.CancelManualReload(&manual_error);
     }
@@ -7809,6 +8301,7 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
     CoJStationaryWeaponOwner stationary_aim_owner{};
     const bool stationary_aim_known=gameplay_input.active&&gameplay_input_ok&&
         g_java_player_bridge.TryObserveStationaryWeapon(stationary_aim_owner);
+    const auto stationary_generation = stationary_aim_known ? g_java_player_bridge.being_generation() : 0;
     auto stationary_aim_input=gameplay_input;
     stationary_aim_input.active=stationary_aim_input.active&&gameplay_input_ok&&duel_owner_known&&!duel_active&&
         snapshot.command.vr_gameplay_input_enabled&&!recentered&&!loading_ui_input.suppress_gameplay&&
@@ -8721,6 +9214,64 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
     if (observe_body_actor) {
         body_actor = ObserveBodyActorBoundary(body_actor, frame_sequence, "roomscale_apply");
     }
+    const auto lower_body_probe = BeginLowerBodyRenderProbe(
+        snapshot.command.movement_trace_enabled && gameplay_input.active && gameplay_input_ok && mounted_available && !mounted &&
+            stationary_aim_known && !stationary_aim_owner.active && stationary_generation == mounted_generation,
+        sample, frame_sequence, mounted_generation);
+    // Local gait experiment and its separate read-only phase-clock diagnostic.
+    const bool physical_walk_pose=snapshot.command.movement_trace_phase=="vr-physical-walk-pose";
+    auto& walk_budget=physical_walk_pose?g_physical_walk_pose_budget:g_physical_walk_observation_budget;
+    if(snapshot.command.movement_trace_enabled&&(physical_walk_pose||
+        (snapshot.command.movement_trace_phase=="vr-physical-walk"&&walk_budget))){
+        const bool trace_walk=walk_budget>0;
+        const bool owner_eligible=gameplay_input.active&&gameplay_input_ok&&mounted_available&&!mounted&&
+            stationary_aim_known&&!stationary_aim_owner.active&&stationary_generation==mounted_generation&&
+            duel_owner_known&&!duel_active&&!gameplay_input.crouch&&!physical_crouch&&!gameplay_input.jump&&!recentered&&
+            (sample.native_gameplay_context_token&1U)&&g_room_scale_body_offset.active&&
+            !g_room_scale_body_offset.faulted&&g_room_scale_body_offset.being_generation==mounted_generation&&
+            std::fabs(sample.gameplay.move.x)<=.04F&&std::fabs(sample.gameplay.move.y)<=.04F;
+        CameraProbeBasis native_basis{};CameraProbeVector native_position{};
+        CoJMovementObservation movement{};
+        if(owner_eligible&&!physical_walk_pose)--walk_budget;
+        const bool observed=owner_eligible&&g_java_player_bridge.MatchesActiveCampaignBeing(mounted_generation)&&
+            ReadNaturalCameraFrame(natural_render_state,native_basis,native_position)&&
+            g_java_player_bridge.TryObserveMovement(movement)&&
+            g_java_player_bridge.MatchesActiveCampaignBeing(mounted_generation);
+        const bool eligible=observed&&CoJOdeWalkStateGrounded(movement.ode_walk_state)&&!movement.jumping&&
+            std::hypot(movement.forward_speed,movement.side_speed)<=.01F&&
+            std::hypot(movement.wanted_local_speed.x,movement.wanted_local_speed.z)<=.01F;
+        const auto tracking=BuildTrackingReferenceBasis(native_basis.forward,native_basis.up,BodyYawCompensationForCurrentPlayer());
+        const auto body=LevelCameraBasisForVr(native_basis.forward,native_basis.up);
+        const auto walk_now=MonotonicMicroseconds();
+        auto phase=g_physical_walk_phase.Update(relative_head_pose,tracking,body,frame_sequence,
+            sample.hmd_pose.sequence,walk_now,mounted_generation,sample.native_gameplay_context_token,
+            g_pose_tracker.last_recenter_sequence(),eligible);
+        if(physical_walk_pose)phase=g_physical_walk_pose_clock.Update(phase,walk_now,eligible);
+        if(physical_walk_pose)ApplyPhysicalWalkExperiment(snapshot.command.physical_walk_profile_path,
+            phase,walk_now,mounted_generation,frame_sequence,eligible&&snapshot.command.second_eye_render_enabled);
+        else g_physical_walk_playback={};
+        if(g_lower_body_pose.active&&g_lower_body_pose.faulted){
+            g_gameplay_owner_release_pending=true;
+            InvalidateStereoEyePair();
+            return;
+        }
+        if(trace_walk&&observed&&(!physical_walk_pose||phase.direction!=PhysicalWalkDirection::none||
+            phase.discontinuity||g_physical_walk_playback.weight>0.F)){
+            try{
+                std::ostringstream d;
+                d<<std::setprecision(std::numeric_limits<float>::max_digits10)
+                 <<"frame_sequence="<<frame_sequence<<";pose_sequence="<<sample.hmd_pose.sequence
+                 <<";being_generation="<<mounted_generation<<";eligible="<<eligible
+                 <<";fresh="<<phase.fresh<<";discontinuity="<<phase.discontinuity
+                 <<";direction_changed="<<phase.direction_changed<<";track="<<PhysicalWalkTrackName(phase.direction)
+                 <<";right_cm="<<phase.right_cm<<";forward_cm="<<phase.forward_cm
+                 <<";speed_mps="<<phase.speed_mps<<";distance_cm="<<phase.distance_cm<<";phase="<<phase.phase
+                 <<";ode_walk_state="<<movement.ode_walk_state<<";native_forward="<<movement.forward_speed
+                 <<";native_side="<<movement.side_speed<<";read_only="<<(!physical_walk_pose)<<";foot_contact=unverified";
+                EmitEvent("body_physical_walk_phase","observed",d.str());
+            }catch(...){}
+        }
+    }else {g_physical_walk_phase={};g_physical_walk_pose_clock={};g_physical_walk_playback={};}
     cojvr::runtime::Pose render_head_pose = body_position_update.render_head_pose;
     std::uint64_t left_hash = 0;
     std::uint64_t right_hash = 0;
@@ -8795,17 +9346,118 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
     ObserveIndependentHandRenderState(frame_sequence,"pre_eye",
         aim_observation.left_origin_valid,aim_observation.right_origin_valid,
         aim_observation.left_muzzle_verified,aim_observation.right_muzzle_verified,aim_observation.right_whip_aim_verified);
+    ObserveLowerBodyRenderProbe(lower_body_probe, sample, frame_sequence, "pre_eye");
+    std::array<std::optional<RevolverFlourishVisualMap>,2> flourish_maps{};
+    std::array<std::uint32_t,2> flourish_weapons{};
+    std::array<std::uint64_t,2> flourish_feedback_owners{};
+    unsigned flourish_mask = 0, flourish_turns = 0, flourish_up = 0, flourish_down = 0;
+    const auto flourish_context = sample.native_gameplay_context_token;
+    const auto flourish_input_generation = raw_reload_input.input_context_generation;
+    const auto flourish_player = g_java_player_bridge.being_generation();
+    if (snapshot.command.revolver_flourish && snapshot.command.body_ik_enabled &&
+        snapshot.command.independent_hands_enabled && snapshot.command.second_eye_render_enabled &&
+        snapshot.command.capture_readback_enabled && snapshot.command.vr_gameplay_input_enabled &&
+        gameplay_input_ok && !loading_ui_input.suppress_gameplay && !recentered &&
+        mounted_available && !mounted && mounted_generation == flourish_player &&
+        stationary_aim_known && !stationary_aim_owner.active && duel_owner_known && !duel_active &&
+        (flourish_context & 1U) && flourish_input_generation &&
+        !g_manual_reload_presentation && !manual_result.transition_controls && !manual_result.start &&
+        !raw_reload_input.kick && !raw_reload_input.jump &&
+        CoJDynamiteMotionControlsClear(raw_reload_input) && CoJDynamiteMotionControlsClear(gameplay_input)) {
+        const double now = double(MonotonicMicroseconds()) / 1'000'000.0;
+        for (int hand=0; hand<2; ++hand) {
+            const bool left = hand==1;
+            auto& state = g_revolver_flourish[hand];
+            if (state.player!=flourish_player || state.context!=flourish_context ||
+                state.input_generation!=flourish_input_generation) {
+                state.Reset();
+                state.player = flourish_player;
+                state.context = flourish_context;
+                state.input_generation = flourish_input_generation;
+            }
+            const auto& grip = left?relative_left_controller:relative_right_controller;
+            const auto& aim = left?sample.left_aim:sample.right_aim;
+            const auto contact = raw_reload_input.flourish_touch[hand];
+            if (!contact || !grip.position_valid || !grip.orientation_valid || !aim.orientation_valid ||
+                !(left?aim_observation.left_muzzle_verified:aim_observation.right_muzzle_verified)) {
+                state.Reset();
+                continue;
+            }
+            if (!*contact && state.owner &&
+                !state.playing && now >= state.feedback_until) {
+                (void)state.gesture.Update(false,aim,sample.hmd_pose.sequence,now,false);
+                (void)state.clock.update({frame_sequence,now,RevolverFlourishDirection::none,
+                    true,state.owner,flourish_context});
+                continue;
+            }
+            const auto id = g_java_player_bridge.ObserveRevolverFlourishOwner(hand,flourish_player);
+            if (!id || (state.owner && id!=state.owner)) {
+                state.Reset();
+                continue;
+            }
+            if (!state.owner) {
+                state.owner = id;
+                state.feedback_owner = ++g_revolver_flourish_feedback_epoch;
+            }
+            const auto requested = state.gesture.Update(contact,aim,sample.hmd_pose.sequence,now,state.playing);
+            const auto result = state.clock.update({frame_sequence,now,requested,true,id,flourish_context});
+            state.playing = result.visual.active;
+            if (result.visual.active) {
+                flourish_maps[hand] = g_java_player_bridge.PrepareRevolverFlourish(hand,result.visual);
+                if (!flourish_maps[hand]) {
+                    state.Reset();
+                    continue;
+                }
+                flourish_mask |= 1U<<hand;
+                if (requested == RevolverFlourishDirection::up) flourish_up |= 1U<<hand;
+                if (requested == RevolverFlourishDirection::down) flourish_down |= 1U<<hand;
+            }
+            if (result.pulse) {
+                flourish_turns |= 1U<<hand;
+                state.feedback_until = now+.1;
+            }
+            if (result.visual.active || result.pulse) flourish_weapons[hand] = id;
+            if (now < state.feedback_until) flourish_feedback_owners[hand] = state.feedback_owner;
+        }
+        flourish_frame.retained = true;
+    }
+    if (g_stereo_callbacks.publish_flourish_feedback_owners)
+        g_stereo_callbacks.publish_flourish_feedback_owners(g_stereo_callbacks.context,flourish_feedback_owners);
+    const auto render_flourish_eye = [&](auto draw) {
+        if (!(flourish_mask || flourish_turns)) return draw();
+        struct EyeRestore {
+            bool finished = false;
+            ~EyeRestore() { if (!finished) (void)g_java_player_bridge.RestoreRevolverFlourishes(); }
+        } restore;
+        bool rendered = true;
+        for (int hand=0; hand<2 && rendered; ++hand) {
+            if (!flourish_weapons[hand]) continue;
+            rendered = g_java_player_bridge.ObserveRevolverFlourishOwner(hand,flourish_player)==flourish_weapons[hand] &&
+                (!flourish_maps[hand] || g_java_player_bridge.ApplyRevolverFlourish(hand,*flourish_maps[hand]));
+        }
+        if (rendered) rendered = draw();
+        for (int hand=0; hand<2 && rendered; ++hand) {
+            if (!flourish_weapons[hand]) continue;
+            rendered = g_java_player_bridge.ObserveRevolverFlourishOwner(hand,flourish_player)==flourish_weapons[hand] &&
+                (!flourish_maps[hand] || g_java_player_bridge.VerifyRevolverFlourish(hand,*flourish_maps[hand]));
+        }
+        const bool restored = g_java_player_bridge.RestoreRevolverFlourishes();
+        restore.finished = restored;
+        return rendered && restored;
+    };
     ScopedStereoEyeRender left_eye_render(runtime::Eye::left,frame_sequence);
+    bool left_view_rendered = false;
     if(left_eye_render.begun()) {
         ScopedRenderResourceObservation observation(runtime::Eye::left,frame_sequence,owner,"gameplay");
-        original(owner, view);
-        observation.Complete();
+        left_view_rendered = render_flourish_eye([&] { original(owner,view); return true; });
+        observation.Complete(left_view_rendered);
     }
-    if(left_eye_render.begun() && observe_reload_depth){
+    if(left_view_rendered && observe_reload_depth){
         g_stereo_callbacks.observe_reload_depth(g_stereo_callbacks.context,runtime::Eye::left,frame_sequence);
         --g_reload_depth_observation_budget;
     }
-    if(left_eye_render.begun()) {
+    if(left_view_rendered) {
+        ObserveLowerBodyRenderProbe(lower_body_probe, sample, frame_sequence, "left_view_returned");
         observe_native_fx(CoJNativeFxPhase::left_eye, "left_eye_complete");
         g_diagnostic_left_eye_renders.fetch_add(1, std::memory_order_acq_rel);
         ObserveIndependentHandRenderState(frame_sequence,"left_eye_complete",
@@ -8823,7 +9475,7 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
     const CameraProbeBasis left_applied_basis = g_stereo_eye_override.applied_basis;
     const CameraProbeFrustum left_applied_frustum = g_stereo_eye_override.applied_frustum;
     const StereoCameraObservation left_camera_observation = g_stereo_eye_override.observation;
-    if (left_eye_render.begun() && left_camera_applied && left_projection_applied) {
+    if (left_view_rendered && left_camera_applied && left_projection_applied) {
         left_captured = g_stereo_callbacks.capture_eye(
             g_stereo_callbacks.context, cojvr::runtime::Eye::left,
             frame_sequence, &left_hash);
@@ -8854,13 +9506,15 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
         ScopedStereoEyeRender right_eye_render(runtime::Eye::right,frame_sequence);
         if(right_eye_render.begun()) {
             ScopedRenderResourceObservation observation(runtime::Eye::right,frame_sequence,owner,"gameplay");
-            right_full_view_pass = ReplayFullRenderViewForStereoEye(
-                original, owner, view, right_view_guard_restored);
+            right_full_view_pass = render_flourish_eye([&] {
+                return ReplayFullRenderViewForStereoEye(original,owner,view,right_view_guard_restored);
+            });
             observation.Complete(right_full_view_pass);
         }
         if (right_full_view_pass)
             observe_native_fx(CoJNativeFxPhase::right_eye, "right_eye_complete");
         if (right_full_view_pass) {
+            ObserveLowerBodyRenderProbe(lower_body_probe, sample, frame_sequence, "right_view_returned");
             g_diagnostic_right_eye_renders.fetch_add(1, std::memory_order_acq_rel);
             ObserveIndependentHandRenderState(frame_sequence,"right_eye_complete",
                 aim_observation.left_origin_valid,aim_observation.right_origin_valid,
@@ -8957,6 +9611,10 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
     if (observe_body_actor) {
         (void)ObserveBodyActorBoundary(body_actor, frame_sequence, "roomscale_restore");
     }
+    const bool body_restore_pending = !hands_restored || !weapon_restored ||
+        g_left_arm_rotation.active || g_right_arm_rotation.active || g_room_scale_body_offset.active || g_lower_body_pose.active;
+    ObserveLowerBodyRenderProbe(lower_body_probe, sample, frame_sequence,
+        body_restore_pending ? "body_restore_pending" : "post_body_restore", g_arm_rotation_faulted);
 
     const bool eye_resources_restored=left_resources_restored && right_resources_restored;
     if(LongGunFrameExpected(frame_sequence)&&(!hands_restored||!weapon_restored||
@@ -8965,10 +9623,12 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
     }
     const bool native_paths_restored=left_state_restored && (!right_eye_attempted || right_state_restored) &&
         hands_restored && weapon_restored && !g_arm_rotation_faulted &&
-        !g_left_arm_rotation.active && !g_right_arm_rotation.active && !g_room_scale_body_offset.active;
+        !g_left_arm_rotation.active && !g_right_arm_rotation.active && !g_room_scale_body_offset.active && !g_lower_body_pose.active;
     // Keep legacy submission policy when callbacks are disabled. An independent
     // family can only be mirrored/published after every native overlay is back.
-    const bool eye_pair_ready=GameplayStereoPairReady(frame_sequence,left_captured,right_captured,
+    const bool flourish_sampled = flourish_mask || flourish_turns;
+    const bool eye_pair_ready=(!flourish_sampled || native_paths_restored) &&
+        GameplayStereoPairReady(frame_sequence,left_captured,right_captured,
         left_state_restored,right_state_restored,eye_resources_restored,native_paths_restored);
     const bool mirror_ready=eye_pair_ready && MirrorStereoEyePair(frame_sequence);
     if(LongGunFrameFailed(frame_sequence)||(EyeRenderCallbacksEnabled()&&!native_paths_restored))InvalidateStereoEyePair();
@@ -9162,6 +9822,13 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
         hud_text.eyes = sample.eyes;
         hud_text.reload_feedback=manual_feedback;
         hud_text.bow_feedback=bow_feedback;
+        if (flourish_turns) hud_text.flourish_feedback = {
+            .event_sequence=frame_sequence,
+            .input_generation=flourish_input_generation,
+            .native_context=flourish_context,
+            .owners=flourish_feedback_owners,
+            .hand_mask=static_cast<std::uint8_t>(flourish_turns),
+        };
         if(!gameplay_input.active||loading_ui_input.suppress_gameplay||
             !hands_restored||!weapon_restored||g_arm_rotation_faulted||
             g_bow_verification_failed_sequence==frame_sequence||!eye_pair_ready){
@@ -9398,6 +10065,20 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
         submitted = g_stereo_callbacks.submit_frame(
             g_stereo_callbacks.context, frame_sequence, sample.hmd_pose, gameplay_reticle, hud_text);
     }
+    if (flourish_sampled) {
+        if (!submitted) {
+            flourish_frame.retained = false;
+            InvalidateStereoEyePair();
+        }
+        if (!submitted || flourish_turns || flourish_up || flourish_down || ShouldObserveBodyFrame(frame_sequence)) {
+            EmitEvent("revolver_flourish",submitted?"queued":"rejected",
+                "frame_sequence="+std::to_string(frame_sequence)+";hand_mask="+std::to_string(flourish_mask)+
+                ";completed_mask="+std::to_string(submitted?flourish_turns:0)+
+                ";started_up_mask="+std::to_string(submitted?flourish_up:0)+
+                ";started_down_mask="+std::to_string(submitted?flourish_down:0)+
+                ";ordinary_pose_restored="+std::to_string(native_paths_restored));
+        }
+    }
     PublishWinchesterLoadingGeometry(frame_sequence,g_java_player_bridge.being_generation(),
         sample.native_gameplay_context_token,gameplay_input_ok&&g_manual_reload_presentation,
         native_paths_restored,submitted,mirror_ready,!EyeRenderRestorationPending(),
@@ -9410,12 +10091,13 @@ void __fastcall HookRenderViewImpl(void* owner, void*, void* view) {
         (!EyeRenderCallbacksEnabled() || mirror_ready)) {
         g_diagnostic_stereo_pairs.fetch_add(1, std::memory_order_acq_rel);
     }
-    // Independent eye resources leave the desktop untouched. A rejected pair
-    // needs one natural render for Present, never while any rollback is pending.
-    if(EyeRenderCallbacksEnabled() && !submitted && NaturalStereoReplayResourcesReady() &&
+    // Independent eye resources and rejected cosmetic pairs both need a
+    // natural desktop render, once every rollback is complete.
+    if((EyeRenderCallbacksEnabled() || flourish_sampled) && !submitted && NaturalStereoReplayResourcesReady() &&
         left_state_restored && (!right_eye_attempted || right_state_restored) &&
         hands_restored && weapon_restored && !g_arm_rotation_faulted &&
         !g_left_arm_rotation.active && !g_right_arm_rotation.active && !g_room_scale_body_offset.active &&
+        !g_lower_body_pose.active &&
         RenderOwnerStillUsesView(owner,view) && CameraForView(view)==camera) {
         bool natural_guard_restored=false;
         bool natural_state_restored=false;
@@ -9942,6 +10624,10 @@ bool ParseCameraProbeCommand(
     if(!ReadBool(text,"dynamiteMotion",parsed.dynamite_motion,dynamite_motion_present)){
         SetError(error,"dynamiteMotion must be true or false");return false;
     }
+    bool revolver_flourish_present=false;
+    if(!ReadBool(text,"revolverFlourish",parsed.revolver_flourish,revolver_flourish_present)){
+        SetError(error,"revolverFlourish must be true or false");return false;
+    }
     bool winchester_receiver_present=false;
     if(!ReadBool(text,"winchesterReceiver",parsed.winchester_receiver,winchester_receiver_present)){
         SetError(error,"winchesterReceiver must be true or false");return false;
@@ -9961,6 +10647,9 @@ bool ParseCameraProbeCommand(
             movement_phase_present)) {
         SetError(error, "movementTracePhase must be a 1-48 character label");
         return false;
+    }
+    if(!ReadPhysicalWalkProfilePath(text,parsed.physical_walk_profile_path)){
+        SetError(error,"physicalWalkProfilePath must be an absolute forward-slash path");return false;
     }
     bool gameplay_input_present = false;
     if (!ReadBool(
@@ -10734,6 +11423,7 @@ void ShutdownCameraProbe() noexcept {
     g_java_player_bridge.Reset();
     g_dynamite_trace = {};
     g_dynamite_motion.Reset();
+    for (auto& hand : g_revolver_flourish) hand.Reset();
     g_gameplay_controls = {};g_mounted_input.Invalidate();
     g_contextual_shoulder = {};
     g_gameplay_owner={}; g_gameplay_commands={}; g_gameplay_owner_release_pending=false;
@@ -10784,6 +11474,17 @@ void ShutdownCameraProbe() noexcept {
     g_right_arm_geometry_continuity = {};
     g_arm_rotation_faulted = false;
     g_room_scale_body_offset = {};
+    g_lower_body_pose = {};
+    g_physical_walk_phase = {};
+    g_physical_walk_pose_clock={};
+    g_physical_walk_playback={};
+    g_physical_walk_binding={};
+    g_physical_walk_model.reset();
+    g_physical_walk_profile_loaded_path.clear();
+    g_physical_walk_profile_ready=false;
+    g_physical_walk_writer_faulted=false;
+    g_physical_walk_observation_budget=600;
+    g_physical_walk_pose_budget=3600;
     g_last_gameplay_telemetry = {};
     g_gameplay_telemetry_initialized = false;
     g_pose_source = nullptr;

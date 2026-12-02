@@ -121,6 +121,18 @@ void SchofieldMotionSession() {
     Check(!pitch(toward,.66F).unload,"one tilted sample must not eject");
     const auto tilt=pitch(toward,.70F);
     Check(tilt.unload&&!tilt.cancel,"tilt back must eject while keeping the drum open");
+    Fixture continuous;
+    open(continuous,4);
+    Check(!pitch(continuous,.66F).unload&&pitch(continuous,.70F).unload,
+        "first deliberate tilt was not recognized");
+    Check(!pitch(continuous,.02F).cancel,"returning the gun to level closed it");
+    Check(!pitch(continuous,.66F).unload&&pitch(continuous,.70F).unload,
+        "returning to level did not rearm the next deliberate tilt");
+    Check(!pitch(continuous,0.F).cancel,"lowering the cylinder after repeated ejection closed it");
+    Check(!continuous.Poll(12).cancel&&!continuous.Poll(12).cancel,
+        "stationary neutral samples closed the cylinder");
+    Check(!pitch(continuous,-.18F).cancel&&pitch(continuous,-.41F).cancel,
+        "a new downward wrist stroke after neutral was swallowed");
     toward.session.NoteSchofieldUnloadConfirmed();
     toward.s.native.ammo_readback=toward.s.native.loaded[0]=0;
     for(int i=0;i<5;++i)Check(!toward.Poll().cancel,"raised hold rearmed closure before neutral");
@@ -315,6 +327,8 @@ void SchofieldChestSession(){
             !move(-.325F).insert,"stopping outside the chest loaded the cylinder");
         f.s.head.position.z-=.01F;
         Check(!move(-.324F).insert,"a head-driven crossing plus slight grip motion loaded the cylinder");
+        Check(move(-.31F).chest_insert,
+            "gun hand crossing the saved chest target after a small head shift did not load");
         f.s.head.position.z=0.F;
         grip.position.z=-.52F;
         for(int i=0;i<5;++i)(void)f.Poll();

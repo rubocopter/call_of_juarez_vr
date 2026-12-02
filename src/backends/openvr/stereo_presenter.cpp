@@ -123,6 +123,7 @@ struct OpenVrStereoPresenter::Impl {
     std::atomic<std::uint64_t> reload_feedback_owner{0};
     std::atomic<std::uint64_t> tutorial_owner{0};
     std::atomic<std::uint64_t> bow_feedback_owner{0};
+    std::array<std::atomic<std::uint64_t>,2> flourish_feedback_owners{};
     std::thread worker;
     std::atomic_bool stop_requested{false};
     std::atomic_bool running{false};
@@ -1086,6 +1087,7 @@ struct OpenVrStereoPresenter::Impl {
         std::uint64_t active_capture_sequence = 0;
         std::uint64_t active_transport_sequence = 0;
         std::uint64_t active_render_pose_sequence = 0;
+        std::uint64_t active_diagnostic_present_sequence = 0;
         std::chrono::steady_clock::time_point active_capture_time{};
         runtime::Pose active_render_hmd_pose{};
         std::uint32_t active_source_width = 0;
@@ -1105,6 +1107,10 @@ struct OpenVrStereoPresenter::Impl {
         runtime::EquipmentWheelHaptics wheel_haptics;
         runtime::ReloadInsertionHaptics reload_haptics;
         runtime::BowDrawHaptics bow_haptics;
+        runtime::UiHapticTime flourish_context_since{}, flourish_resource_since{};
+        runtime::UiHapticTime flourish_baseline_capture{};
+        std::uint64_t flourish_native_context = 0;
+        std::uint64_t last_flourish_capture_sequence = 0;
         std::uint64_t input_sample_sequence = 0;
         std::uint64_t last_input_log_sequence = 0;
         std::uint32_t last_raw_pressed = 0;
@@ -1848,6 +1854,16 @@ struct OpenVrStereoPresenter::Impl {
                 bow_haptics.UpdateContext(reload_haptic_context,gameplay_context_generation,
                     feedback_context.Snapshot(),std::chrono::steady_clock::now());
                 bow_haptics.UpdateOwner(bow_feedback_owner.load(std::memory_order_acquire));
+                const auto native_feedback_context = feedback_context.Snapshot();
+                if (!reload_haptic_context ||
+                    !runtime::GameplayUiFeedbackContextMailbox::Available(native_feedback_context)) {
+                    flourish_context_since = {};
+                } else if (flourish_context_since == runtime::UiHapticTime{} ||
+                           flourish_native_context != native_feedback_context) {
+                    flourish_context_since = std::chrono::steady_clock::now();
+                    flourish_baseline_capture = {};
+                }
+                flourish_native_context = native_feedback_context;
                 d3d9::StereoCpuFrame frame{};
                 neural_processor.ObserveContext(pose_ok&&runtime_state.focused&&runtime_state.connected&&
                     runtime_state.tracking_valid&&!dashboard_visible);
@@ -1877,6 +1893,7 @@ struct OpenVrStereoPresenter::Impl {
                 const bool neural_completed=neural_processor.Pump(d3d11.device(),d3d11.context(),
                     {textures[0].Get(),textures[1].Get()},active_capture_sequence,active_device_id,active_generation,neural_context);
                 if(neural_completed){
+                    active_diagnostic_present_sequence = 0;
                     std::uint64_t replay_left=0,replay_right=0;double replay_hash=0,replay_upload=0;
                     D3D9SharedTextureCopyTiming replay_timing{};
                     auto& retained=neural_processor.RetainedFrame();
@@ -1921,6 +1938,7 @@ struct OpenVrStereoPresenter::Impl {
                           frame.device_id != active_device_id));
                     if (stale || stale_generation ||
                         (fixed_outputs && !fixed_frame_authority.Allows(incoming_fixed_authority_epoch))) {
+                        flourish_context_since = {};
                         bow_haptics.UpdateContext(false,gameplay_context_generation,
                             feedback_context.Snapshot(),std::chrono::steady_clock::now());
                         ++rejected_frames;
@@ -1929,6 +1947,9 @@ struct OpenVrStereoPresenter::Impl {
                     } else {
                         if (frame.generation != active_generation ||
                             frame.device_id != active_device_id) {
+                            last_flourish_capture_sequence = 0;
+                            flourish_resource_since = std::chrono::steady_clock::now();
+                            flourish_baseline_capture = {};
                             hud_text_compositor.ResetReadingAnchor();
                             flat_theater_anchor_valid = false;
                             for (auto& texture : textures) texture.Reset();
@@ -1940,6 +1961,7 @@ struct OpenVrStereoPresenter::Impl {
                             active_device_id = frame.device_id;
                             active_transport_sequence = 0;
                             active_render_pose_sequence = 0;
+                            active_diagnostic_present_sequence = 0;
                             active_render_hmd_pose = {};
                             active_source_width = 0;
                             active_source_height = 0;
@@ -1985,6 +2007,10 @@ struct OpenVrStereoPresenter::Impl {
                             Log(line.str());
                         }
                         if (fixed_outputs) cadence.Invalidate();
+                        // A rejected upload can replace or write the destination
+                        // before it fails. Only a fresh commit can associate
+                        // those textures with a diagnostic Present.
+                        active_diagnostic_present_sequence = 0;
                         const bool uploaded = (!fixed_outputs || fixed_frame_authority.Allows(incoming_fixed_authority_epoch)) && UploadFrame(
                                 d3d11, shared_bridge, subtitle_capture, frame, incoming_fixed_authority_epoch, flat_ui_pointer,
                                 flat_pointer_scratch, flat_menu_compositor, menu_gpu_disabled,
@@ -2020,10 +2046,12 @@ struct OpenVrStereoPresenter::Impl {
                             // compositor repeats, rejected uploads and stale
                             // metadata never produce events. Resource replacement
                             // and context reacquisition establish silent baselines.
-                            if (frame.presentation_mode == d3d9::FramePresentationMode::native_stereo &&
+                            const bool native_feedback_frame =
+                                frame.presentation_mode == d3d9::FramePresentationMode::native_stereo &&
                                 frame.hud_text.frame_sequence == frame.capture_sequence &&
                                 frame.render_pose_sequence != 0 &&
-                                frame.render_hmd_pose.orientation_valid && frame.render_hmd_pose.position_valid) {
+                                frame.render_hmd_pose.orientation_valid && frame.render_hmd_pose.position_valid;
+                            if (native_feedback_frame) {
                                 // Upload may span a native loss/reacquire edge.
                                 wheel_haptics.UpdateNativeContext(feedback_context.Snapshot(),
                                     std::chrono::steady_clock::now());
@@ -2099,6 +2127,7 @@ struct OpenVrStereoPresenter::Impl {
                                         feedback_context.Snapshot(),std::chrono::steady_clock::now());
                                 }
                             } else {
+                                flourish_context_since = {};
                                 wheel_haptics.UpdateContext(false,gameplay_context_generation,
                                     std::chrono::steady_clock::now());
                                 reload_haptics.UpdateContext(false,gameplay_context_generation,
@@ -2169,6 +2198,8 @@ struct OpenVrStereoPresenter::Impl {
                                 active_transport_sequence = incoming_transport_sequence;
                                 active_capture_time = frame.capture_time;
                                 active_render_pose_sequence = frame.render_pose_sequence;
+                                if (frame.presentation_mode == d3d9::FramePresentationMode::native_stereo)
+                                    active_diagnostic_present_sequence = frame.diagnostic_present_sequence;
                                 active_render_hmd_pose = frame.render_hmd_pose;
                                 active_source_width = FrameWidth(frame);
                                 active_flat_reference_width = frame.flat_reference_width;
@@ -2185,11 +2216,47 @@ struct OpenVrStereoPresenter::Impl {
                                 ? fixed_frame_authority.Execute(incoming_fixed_authority_epoch, commit_upload)
                                 : commit_upload();
                             if (!committed) {
+                                flourish_context_since = {};
                                 cadence.Invalidate();
                                 ++rejected_frames;
                                 if (frame.transport == d3d9::StereoFrameTransport::cpu_bgrx)
                                     mailbox.Recycle(std::move(frame));
                                 continue;
+                            }
+                            if (native_feedback_frame && frame.capture_sequence > last_flourish_capture_sequence) {
+                                // Consume this capture sequence before optional delivery.
+                                last_flourish_capture_sequence = frame.capture_sequence;
+                                const auto now = std::chrono::steady_clock::now();
+                                constexpr auto maximum_age = runtime::ReloadInsertionHaptics::maximum_age;
+                                const auto baseline = std::exchange(flourish_baseline_capture, {});
+                                if (flourish_context_since != runtime::UiHapticTime{} &&
+                                    frame.device_id != 0 && frame.generation != 0 &&
+                                    frame.capture_time >= flourish_context_since &&
+                                    frame.capture_time >= flourish_resource_since && frame.capture_time >= baseline &&
+                                    frame.capture_time <= now && now - frame.capture_time <= maximum_age &&
+                                    frame.hud_text.feedback_context_token == flourish_native_context &&
+                                    feedback_context.Matches(flourish_native_context)) {
+                                    flourish_baseline_capture = frame.capture_time;
+                                }
+                                const auto& flourish = frame.hud_text.flourish_feedback;
+                                if (flourish_baseline_capture != runtime::UiHapticTime{} &&
+                                    baseline != runtime::UiHapticTime{} && now - baseline <= maximum_age &&
+                                    flourish.hand_mask != 0 && (flourish.hand_mask & ~0x3U) == 0 &&
+                                    flourish.event_sequence == frame.capture_sequence &&
+                                    flourish.input_generation != 0 &&
+                                    flourish.input_generation == gameplay_context_generation &&
+                                    flourish.native_context == flourish_native_context) {
+                                    const auto pulse_hand = [&](std::size_t index, runtime::UiHapticHand hand) {
+                                        if ((flourish.hand_mask & (1U<<index)) && flourish.owners[index] &&
+                                            flourish.owners[index]==flourish_feedback_owners[index].load(std::memory_order_acquire) &&
+                                            (!fixed_outputs || fixed_frame_authority.Allows(incoming_fixed_authority_epoch)) &&
+                                            feedback_context.Matches(flourish.native_context)) {
+                                            (void)runtime.SubmitUiHapticPulse({hand, .010F, 100.F, .12F});
+                                        }
+                                    };
+                                    pulse_hand(0, runtime::UiHapticHand::right);
+                                    pulse_hand(1, runtime::UiHapticHand::left);
+                                }
                             }
                             if (fixed_outputs && frame.presentation_mode == d3d9::FramePresentationMode::flat_theater &&
                                 frame.capture_sequence && frame.render_pose_sequence &&
@@ -2243,6 +2310,18 @@ struct OpenVrStereoPresenter::Impl {
                             if (first_presentable_frame) {
                                 Log("native_stereo_presenter_transition: status=scene_ready action=claim_compositor_focus_with_presentable_content");
                                 LogPresentationState(runtime, "frame_ready");
+                            }
+                            if (active_diagnostic_present_sequence) {
+                                try {
+                                    std::ostringstream receipt;
+                                    receipt << "native_stereo_luma_presenter: stage=upload frame_sequence="
+                                            << frame.capture_sequence << ";render_pose_sequence=" << frame.render_pose_sequence
+                                            << ";device=" << frame.device_id << ";generation=" << frame.generation
+                                            << ";presentation_mode=native_stereo;route_present_sequence="
+                                            << active_diagnostic_present_sequence
+                                            << ";frame_age_ms=" << PoseAgeMilliseconds(frame.capture_time);
+                                    Log(receipt.str());
+                                } catch (...) {} // Diagnostics cannot interrupt presentation.
                             }
                             if (ShouldLogSequence(frame.capture_sequence)) {
                                 D3D11_TEXTURE2D_DESC left_desc{}, right_desc{};
@@ -2302,6 +2381,7 @@ struct OpenVrStereoPresenter::Impl {
                                 Log(line.str());
                             }
                         } else {
+                            flourish_context_since = {};
                             wheel_haptics.UpdateContext(false, gameplay_context_generation,
                                 std::chrono::steady_clock::now());
                             bow_haptics.UpdateContext(false,gameplay_context_generation,
@@ -2425,6 +2505,20 @@ struct OpenVrStereoPresenter::Impl {
                     // Kick the optional copies even if the game stops providing
                     // fresh frames. The subsequent readback never waits.
                     d3d11.context()->Flush();
+                }
+                if (uploaded_new_frame && active_diagnostic_present_sequence) {
+                    const auto present_sequence = std::exchange(active_diagnostic_present_sequence, 0);
+                    try {
+                        std::ostringstream receipt;
+                        receipt << "native_stereo_luma_presenter: stage=submit submit_sequence=" << submit_sequence
+                                << ";capture_sequence=" << active_capture_sequence
+                                << ";render_pose_sequence=" << active_render_pose_sequence
+                                << ";pose_mode=explicit_render_pose;presentation_mode=native_stereo;content=new"
+                                << ";left_result=" << left_result << ";right_result=" << right_result
+                                << ";device=" << active_device_id << ";generation=" << active_generation
+                                << ";route_present_sequence=" << present_sequence;
+                        Log(receipt.str());
+                    } catch (...) {} // Diagnostics cannot interrupt presentation.
                 }
                 // Keep sampled upload/capture identities observable even when
                 // earlier theater/repeated submissions shift the submit cadence.
@@ -2581,6 +2675,11 @@ void OpenVrStereoPresenter::PublishBowFeedbackOwner(std::uint64_t token) noexcep
     impl_->bow_feedback_owner.store(token, std::memory_order_release);
 }
 
+void OpenVrStereoPresenter::PublishFlourishFeedbackOwners(std::array<std::uint64_t,2> owners) noexcept {
+    for (std::size_t i=0; i<owners.size(); ++i)
+        impl_->flourish_feedback_owners[i].store(owners[i],std::memory_order_release);
+}
+
 bool OpenVrStereoPresenter::Start(
     std::string action_manifest_path,
     const PresenterLogCallback log_callback,
@@ -2707,6 +2806,7 @@ void OpenVrStereoPresenter::Stop() noexcept {
     impl_->reload_feedback_owner.store(0, std::memory_order_release);
     impl_->tutorial_owner.store(0, std::memory_order_release);
     impl_->bow_feedback_owner.store(0, std::memory_order_release);
+    PublishFlourishFeedbackOwners({});
     impl_->stop_requested.store(true, std::memory_order_release);
     impl_->mailbox.Stop();
     try {

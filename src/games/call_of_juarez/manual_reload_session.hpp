@@ -2,6 +2,7 @@
 #include "games/call_of_juarez/motion_reload_owner.hpp"
 #include "games/call_of_juarez/reload_trace.hpp"
 #include "runtime/vr_math.hpp"
+#include <optional>
 #include <string_view>
 namespace cojvr::games::call_of_juarez {
 inline constexpr double kCoJManualGripInsertionRadiusM = 0.18;
@@ -413,15 +414,23 @@ private:
         if(grip_step>max_step||relative_step>max_step)return false;
         if(distance>=exit_radius){chest_.arm_grip=grip;chest_.outside=true;return false;}
         if(!prior.outside)return false;
-        if(distance>enter_radius){chest_.arm_grip=prior.arm_grip;chest_.outside=true;return false;}
-        const float prior_distance=std::hypot(prior.offset.x,prior.offset.y,prior.offset.z);
-        const float against_prior_centre=std::hypot(prior.offset.x+step.x,
-            prior.offset.y+step.y,prior.offset.z+step.z);
-        // Require motion of the gun hand as well as a relative zone crossing.
-        // This permits slow approaches and rejects a stationary gun during a lean.
-        const float total_inward=-((grip.x-prior.arm_grip.x)*prior.offset.x+
-            (grip.y-prior.arm_grip.y)*prior.offset.y+(grip.z-prior.arm_grip.z)*prior.offset.z);
-        return prior_distance>enter_radius&&against_prior_centre<=enter_radius&&total_inward>=.03F*prior_distance;
+        chest_.arm_grip=prior.arm_grip;
+        chest_.outside=true;
+        if(distance>enter_radius)return false;
+        // Retain the target as it was before the first crossing. A small head
+        // shift can move the relative target over the gun a sample too early.
+        // Keep listening for the gun hand to reach the saved target itself.
+        const auto target=prior.entry_centre.value_or(runtime::Vec3{
+            prior.grip.x-prior.offset.x,prior.grip.y-prior.offset.y,prior.grip.z-prior.offset.z});
+        chest_.entry_centre=target;
+        const auto distance_to_target=[&](runtime::Vec3 point){
+            return std::hypot(point.x-target.x,point.y-target.y,point.z-target.z);
+        };
+        const auto hand_distance=distance_to_target(grip);
+        if(hand_distance>enter_radius||distance_to_target(prior.arm_grip)-hand_distance<.03F)return false;
+        chest_.outside=false;
+        chest_.entry_centre.reset();
+        return true;
     }
     enum class SchofieldFlick { none, eject, close };
     SchofieldFlick UpdateSchofieldSweep(const CoJManualReloadInput& s,CoJSchofieldMotionSample& sample) noexcept {
@@ -476,7 +485,21 @@ private:
             schofield_sweep_.distance=std::max(0.F,prior.distance-reverse);
         sample.progress_m=schofield_sweep_.distance;
         const bool settled=speed<=.20F&&std::abs(pitch)*velocity_scale<=.9F;
+        // The upward gesture has its own rearm. Lowering the cylinder to
+        // neutral permits another tilt while the closure gate still settles.
+        if(aim.y>=eject_tilt_y&&(!prior.locked||prior.tilt_ready)){
+            if(!prior.tilt_ready){
+                sample.state="tilt_needs_neutral";lock_until_rest();return SchofieldFlick::none;
+            }
+            sample.state="tilt_back";
+            if(++schofield_sweep_.raised_samples<2)return SchofieldFlick::none;
+            sample.classified=true;lock_until_rest();return SchofieldFlick::eject;
+        }
+        if(prior.raised_samples){
+            sample.state="tilt_interrupted";lock_until_rest();return SchofieldFlick::none;
+        }
         if(prior.locked){
+            if(aim.y<=neutral_tilt_y)schofield_sweep_.tilt_ready=true;
             const float rest_travel=std::hypot(position.x-prior.rest_position.x,
                 position.y-prior.rest_position.y,position.z-prior.rest_position.z);
             const bool inside_rest=prior.rest_since&&rest_travel<=.035F&&std::abs(aim_pitch-prior.rest_pitch)<=.055F;
@@ -486,24 +509,19 @@ private:
                     schofield_sweep_.rest_since=s.now;
                     schofield_sweep_.rest_position=position;
                     schofield_sweep_.rest_pitch=aim_pitch;
-                }else if(settled&&s.now-prior.rest_since>=110)schofield_sweep_=baseline;
+                    schofield_sweep_.dense_rest=dt<=25;
+                }else{
+                    // Normal headset samples can witness a neutral return
+                    // directly. Sparse samples still need elapsed rest proof.
+                    schofield_sweep_.dense_rest=prior.dense_rest&&dt<=25;
+                    if(settled&&(schofield_sweep_.dense_rest||s.now-prior.rest_since>=110))
+                        schofield_sweep_=baseline;
+                }
             }else{
                 sample.state="locked_until_rest";
                 schofield_sweep_.rest_since=0;
             }
             return SchofieldFlick::none;
-        }
-        if(aim.y>=eject_tilt_y){
-            if(!prior.tilt_ready){
-                sample.state="tilt_needs_neutral";lock_until_rest();return SchofieldFlick::none;
-            }
-            sample.state="tilt_back";
-            // Require two distinct fresh samples above the threshold.
-            if(++schofield_sweep_.raised_samples<2)return SchofieldFlick::none;
-            sample.classified=true;lock_until_rest();return SchofieldFlick::eject;
-        }
-        if(prior.raised_samples){
-            sample.state="tilt_interrupted";lock_until_rest();return SchofieldFlick::none;
         }
         if(aim.y<=neutral_tilt_y)schofield_sweep_.tilt_ready=true;
         if(settled){
@@ -582,6 +600,7 @@ private:
     CoJManualReloadKind kind_=CoJManualReloadKind::unit;
     struct ChestEntry {
         runtime::Vec3 grip{},offset{},arm_grip{};
+        std::optional<runtime::Vec3> entry_centre;
         std::uint64_t at=0;
         bool outside=false;
     } chest_{};
@@ -590,7 +609,7 @@ private:
         std::uint64_t last=0,start=0,rest_since=0;
         float pitch=0,rest_pitch=0,distance=0,peak_speed=0;
         unsigned raised_samples=0;
-        bool tilt_ready=false,locked=false;
+        bool tilt_ready=false,locked=false,dense_rest=false;
     } schofield_sweep_{};
     bool schofield_motion_=false,schofield_chambers_cleared_=false;
     std::uint8_t trigger_claims_=0;

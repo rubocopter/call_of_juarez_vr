@@ -279,12 +279,19 @@ int TestExternallyRestoredCleanup(){
             {1,reinterpret_cast<void*>(&ReplacementB)}};
         if(registry.Install(vtable,requests).result!=HookRegistryResult::Installed)return Fail("cleanup setup failed");
         vtable[0]=foreign?reinterpret_cast<void*>(&ReplacementC):reinterpret_cast<void*>(&OriginalA);
-        const auto restored=registry.Restore(vtable);
+        HookSlotRestoreOutcome slots[2]{};
+        const auto restored=registry.Restore(vtable,slots);
         const auto expected=foreign?HookRegistryResult::RollbackIncomplete:HookRegistryResult::Installed;
         if(restored.result!=expected||restored.modified_slots!=1||
            vtable[0]!=(foreign?reinterpret_cast<void*>(&ReplacementC):reinterpret_cast<void*>(&OriginalA))||
            vtable[1]!=reinterpret_cast<void*>(&OriginalB))
             return Fail("cleanup must acknowledge an already native slot while preserving foreign conflicts");
+        if(!slots[0].attempted||slots[0].index!=1||!slots[0].patch.modified||
+           !slots[0].complete||!slots[1].attempted||slots[1].index!=0||
+           slots[1].patch.result!=VtablePatchResult::Conflict||slots[1].patch.modified||
+           slots[1].patch.observed_target!=vtable[0]||slots[1].original!=reinterpret_cast<void*>(&OriginalA)||
+           slots[1].complete==foreign)
+            return Fail("cleanup must report the actual slot restoration results and distinguish native from foreign targets");
         if(registry.OriginalTarget(vtable,0)!=reinterpret_cast<void*>(&OriginalA))
             return Fail("cleanup must retain the original for an in-flight callback");
     }
@@ -294,10 +301,30 @@ int TestExternallyRestoredCleanup(){
     if(registry.Install(vtable,std::span<const HookSlotRequest>(&request,1)).result!=HookRegistryResult::Installed)
         return Fail("protection cleanup setup failed");
     vtable[0]=reinterpret_cast<void*>(&OriginalA);memory.failing_protect_calls.insert(4);
-    if(registry.Restore(vtable).result!=HookRegistryResult::RollbackIncomplete)
+    HookSlotRestoreOutcome slot{};
+    if(registry.Restore(vtable,std::span(&slot,1)).result!=HookRegistryResult::RollbackIncomplete||
+       !slot.attempted||slot.complete||slot.patch.protection_restored)
         return Fail("already native target cannot hide incomplete page-protection restoration");
-    if(registry.Restore(vtable).result!=HookRegistryResult::Installed||
+    if(registry.Restore(vtable,std::span(&slot,1)).result!=HookRegistryResult::Installed||
+       !slot.attempted||!slot.complete||!slot.patch.protection_restored||slot.patch.modified||
        vtable[0]!=reinterpret_cast<void*>(&OriginalA))return Fail("protection cleanup retry must recover without a slot write");
+    if(registry.Restore(vtable,std::span(&slot,1)).result!=HookRegistryResult::Installed||slot.attempted)
+        return Fail("repeated cleanup must clear stale receipts");
+    {
+        FakeMemory bounded_memory{};
+        HookRegistry bounded_registry(Operations(bounded_memory));
+        void* bounded_vtable[]{reinterpret_cast<void*>(&OriginalA),reinterpret_cast<void*>(&OriginalB)};
+        const HookSlotRequest requests[]{{0,reinterpret_cast<void*>(&ReplacementA)},
+            {1,reinterpret_cast<void*>(&ReplacementB)}};
+        if(bounded_registry.Install(bounded_vtable,requests).result!=HookRegistryResult::Installed)
+            return Fail("bounded cleanup setup failed");
+        const auto restored=bounded_registry.Restore(bounded_vtable,std::span(&slot,1));
+        if(restored.result!=HookRegistryResult::Installed||restored.modified_slots!=2||
+           !slot.attempted||slot.index!=1||!slot.complete||
+           bounded_vtable[0]!=reinterpret_cast<void*>(&OriginalA)||
+           bounded_vtable[1]!=reinterpret_cast<void*>(&OriginalB))
+            return Fail("short receipt storage must not truncate restoration");
+    }
     return 0;
 }
 

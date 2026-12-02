@@ -65,6 +65,10 @@ $Control = [ordered]@{
         $null -ne $ExistingControl.PSObject.Properties['movementTracePhase']) {
         [string]$ExistingControl.movementTracePhase
     } else { "off" }
+    physicalWalkProfilePath = if ($null -ne $ExistingControl -and
+        $null -ne $ExistingControl.PSObject.Properties['physicalWalkProfilePath']) {
+        [string]$ExistingControl.physicalWalkProfilePath
+    } else { "" }
     reloadTraceEnabled = if ($null -ne $ExistingControl -and
         $null -ne $ExistingControl.PSObject.Properties['reloadTraceEnabled']) {
         [bool]$ExistingControl.reloadTraceEnabled
@@ -81,6 +85,9 @@ $Control = [ordered]@{
     dynamiteMotion = $null -ne $ExistingControl -and
         $null -ne $ExistingControl.PSObject.Properties['dynamiteMotion'] -and
         [bool]$ExistingControl.dynamiteMotion
+    revolverFlourish = $null -ne $ExistingControl -and
+        $null -ne $ExistingControl.PSObject.Properties['revolverFlourish'] -and
+        [bool]$ExistingControl.revolverFlourish
     winchesterReceiver = $null -ne $ExistingControl -and
         $null -ne $ExistingControl.PSObject.Properties['winchesterReceiver'] -and
         [bool]$ExistingControl.winchesterReceiver

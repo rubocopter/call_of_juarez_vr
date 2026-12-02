@@ -131,6 +131,8 @@ struct StereoCpuFrame {
     // mailbox without conflating their independent capture counters.
     std::uint64_t transport_sequence = 0;
     std::uint64_t render_pose_sequence = 0;
+    // Optional device Present link for bounded output diagnostics.
+    std::uint64_t diagnostic_present_sequence = 0;
     runtime::Pose render_hmd_pose{};
     StereoReticleOverlay gameplay_reticle{};
     runtime::StereoHudTextOverlay hud_text{};

@@ -144,6 +144,12 @@ int main() {
         !ParseCameraProbeCommand(R"({"enabled":false})",command,&error) || command.dynamite_motion) {
         std::cerr << "invalid dynamite motion opt-in/default\n"; return 1;
     }
+    if (!ParseCameraProbeCommand(R"({"enabled":false,"revolverFlourish":true})",command,&error) ||
+        !command.revolver_flourish || command.dynamite_motion ||
+        ParseCameraProbeCommand(R"({"enabled":false,"revolverFlourish":1})",command,&error) ||
+        !ParseCameraProbeCommand(R"({"enabled":false})",command,&error) || command.revolver_flourish) {
+        std::cerr << "invalid revolver flourish opt-in/default\n"; return 1;
+    }
     if (!ParseCameraProbeCommand(R"({"enabled":false,"frameLumaProbeEnabled":true})",command,&error) ||
         !command.frame_luma_probe_enabled ||
         ParseCameraProbeCommand(R"({"enabled":false,"frameLumaProbeEnabled":1})",command,&error) ||
@@ -208,6 +214,17 @@ int main() {
             R"({"enabled":true,"movementTracePhase":"bad phase"})",
             command, &error)) {
         std::cerr << "invalid movement phase label was accepted\n";
+        return 1;
+    }
+
+    if (!ParseCameraProbeCommand(
+            R"({"enabled":false,"movementTraceEnabled":true,"movementTracePhase":"vr-physical-walk-pose","physicalWalkProfilePath":"C:/local/gait profile.bin"})",
+            command, &error) || command.movement_trace_phase != "vr-physical-walk-pose" ||
+        command.physical_walk_profile_path != "C:/local/gait profile.bin" ||
+        ParseCameraProbeCommand(R"({"enabled":false,"physicalWalkProfilePath":"relative.bin"})", command, &error) ||
+        !ParseCameraProbeCommand(R"({"enabled":false,"physicalWalkProfilePath":""})", command, &error) ||
+        !command.physical_walk_profile_path.empty()) {
+        std::cerr << "local physical walk profile path was not validated: " << error << '\n';
         return 1;
     }
 

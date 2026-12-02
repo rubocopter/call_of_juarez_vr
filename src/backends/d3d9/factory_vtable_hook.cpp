@@ -211,10 +211,14 @@ bool FactoryVtableHookActive(IDirect3D9* factory) noexcept {
         });
 }
 
-bool RestoreFactoryVtableHook(IDirect3D9* factory) noexcept {
+bool RestoreFactoryVtableHook(IDirect3D9* factory,
+    std::span<HookSlotRestoreOutcome> receipts) noexcept {
     void** vtable = FactoryVtable(factory);
-    if (!vtable) return false;
-    const HookRegistryOutcome outcome = g_registry.Restore(vtable);
+    if (!vtable) {
+        std::fill(receipts.begin(), receipts.end(), HookSlotRestoreOutcome{});
+        return false;
+    }
+    const HookRegistryOutcome outcome = g_registry.Restore(vtable, receipts);
     const bool restored = outcome.result == HookRegistryResult::Installed ||
         outcome.result == HookRegistryResult::AlreadyInstalled;
     if (restored) {

@@ -45,6 +45,28 @@ class ScopedRifleNative(unittest.TestCase):
         p,methods=parse_class(self.attack)
         m=next(m for m in methods if m.name=='Attack' and m.descriptor=='(IZ)V')
         self.assertIn('ArmedPlayerBeing.Attack(II)Z','\n'.join(disassemble(m.code,p)))
+    def test_stationary_comfort_redirects_only_the_fpp_direction_call(self):
+        from patch_coj_weapon_consumers import patch_archive
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/'code.pak'
+            patch_archive(self.archive, path)
+            with zipfile.ZipFile(self.archive) as source, zipfile.ZipFile(path) as output:
+                camera = output.read('FPPCamera.class')
+                self.assertEqual(output.read('CannonController.class'),
+                                 source.read('CannonController.class'))
+        _, before = parse_class(self.original)
+        p, after = parse_class(camera)
+        before_update = next(m.code for m in before if m.name == 'OnPostBeingsUpdate')
+        after_update = next(m.code for m in after if m.name == 'OnPostBeingsUpdate')
+        self.assertEqual(after_update[:41], before_update[:41])
+        self.assertEqual(after_update[43:], before_update[43:])
+        self.assertIn('FPPCamera.cojvrStationaryEyeDir', '\n'.join(disassemble(after_update,p)))
+        helper = next(m.code for m in after if m.name == 'cojvrStationaryEyeDir')
+        instructions = '\n'.join(disassemble(helper,p))
+        self.assertRegex(instructions, r'instanceof\s+#[0-9]+ // ArmedPlayerBeing')
+        for token in ('IsUsingCannon', 'm_bNetAttackForced',
+                      'cojvrInteractionDirection', 'Being.GetBeingLookDir', 'FPPCamera.GetBeingEyeDir'):
+            self.assertIn(token, instructions)
     def test_mask_patch_preserves_original_update_and_rejects_unknown(self):
         from coj_scoped_rifle import patch_scope_camera
         patched=patch_scope_camera(self.original)

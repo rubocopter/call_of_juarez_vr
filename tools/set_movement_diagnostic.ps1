@@ -3,8 +3,10 @@ param(
     [string]$GameDirectory,
 
     [Parameter(Mandatory = $true)]
-    [ValidateSet("off", "vanilla", "vr-full", "vr-input-off", "vr-readback-off", "vr-single-eye")]
-    [string]$Mode
+    [ValidateSet("off", "vanilla", "vr-full", "vr-input-off", "vr-readback-off", "vr-single-eye", "vr-physical-walk", "vr-physical-walk-pose")]
+    [string]$Mode,
+
+    [string]$PhysicalWalkProfile = (Join-Path $PSScriptRoot '../work/physical-walk-local-v1.bin')
 )
 
 $ErrorActionPreference = "Stop"
@@ -36,6 +38,12 @@ $BodyIkEnabled = if ($null -ne $Existing -and
 
 $TraceEnabled = $Mode -ne "off"
 $IsVr = $Mode -like "vr-*"
+$ProfilePath = if ($Mode -eq "vr-physical-walk-pose") {
+    if (-not (Test-Path -LiteralPath $PhysicalWalkProfile -PathType Leaf)) {
+        throw "Missing local physical walk profile: $PhysicalWalkProfile"
+    }
+    (Resolve-Path -LiteralPath $PhysicalWalkProfile).ProviderPath.Replace('\', '/')
+} else { "" }
 $Control = [ordered]@{
     enabled = $false
     trackingEnabled = $IsVr
@@ -57,6 +65,7 @@ $Control = [ordered]@{
         $null -ne $Existing.PSObject.Properties['manualReloadInstalled'] -and
         [bool]$Existing.manualReloadInstalled
     movementTracePhase = if ($TraceEnabled) { $Mode } else { "off" }
+    physicalWalkProfilePath = $ProfilePath
     vrGameplayInputEnabled = $Mode -ne "vr-input-off"
     captureReadbackEnabled = $Mode -notin @("vr-readback-off", "vr-single-eye")
     secondEyeRenderEnabled = $Mode -ne "vr-single-eye"

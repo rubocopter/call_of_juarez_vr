@@ -53,14 +53,15 @@ for action_set in binding["bindings"].values():
 
 expected = {
     "/user/hand/right/input/options": {"/actions/global/in/pause"},
-    "/user/hand/right/input/circle": {"/actions/global/in/ui_back", "/actions/gameplay/in/alternate_fire"},
+    "/user/hand/right/input/circle": {"/actions/global/in/ui_back", "/actions/gameplay/in/alternate_fire",
+                                 "/actions/gameplay/in/flourish_touch_right"},
     "/user/hand/left/input/l1": {"/actions/global/in/ui_pointer_left", "/actions/gameplay/in/interact"},
     "/user/hand/left/input/triangle": {"/actions/gameplay/in/weapon_radial"},
     "/user/hand/right/input/r1": {"/actions/global/in/ui_pointer_right", "/actions/gameplay/in/kick"},
     "/user/hand/left/input/left_stick": {"/actions/gameplay/in/move", "/actions/gameplay/in/crouch"},
     "/user/hand/right/input/right_stick": {"/actions/gameplay/in/turn", "/actions/gameplay/in/focus"},
     "/user/hand/right/input/cross": {"/actions/gameplay/in/jump", "/actions/global/in/ui_accept"},
-    "/user/hand/left/input/square": {"/actions/gameplay/in/reload"},
+    "/user/hand/left/input/square": {"/actions/gameplay/in/reload", "/actions/gameplay/in/flourish_touch_left"},
     "/user/hand/left/input/l2": {"/actions/gameplay/in/fire_left", "/actions/global/in/ui_select_left"},
     "/user/hand/right/input/r2": {"/actions/gameplay/in/fire_right", "/actions/global/in/ui_select_right"},
     "/user/hand/left/input/create": {"/actions/global/in/recenter"},
@@ -74,6 +75,12 @@ assert not {f"/actions/gameplay/in/{name}" for name in (
     "quick_load", "quick_save", "logs", "weapon_next", "weapon_previous", "lean_left", "lean_right", "walk", "run"
 )} & set(output_paths(binding)), "auxiliary native controls must have no default Sense binding"
 assert all(not action_set["chords"] for action_set in binding["bindings"].values()), "no default chords"
+for side, control in (("right", "circle"), ("left", "square")):
+    touch = f"/actions/gameplay/in/flourish_touch_{side}"
+    assert actions[touch]["type"] == "boolean" and actions[touch]["requirement"] == "optional"
+    assert any(source["path"] == f"/user/hand/{side}/input/{control}" and
+               source["mode"] == "button" and source["inputs"].get("touch") == {"output": touch}
+               for source in binding["bindings"]["/actions/gameplay"]["sources"])
 print("OpenVR action assets and runtime lookup boundary passed")
 
 # Additional layouts are explicit experimental assets; Sense routes above stay strict.

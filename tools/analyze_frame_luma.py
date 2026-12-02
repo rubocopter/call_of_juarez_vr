@@ -9,6 +9,8 @@ import re
 PREFIX = 'native_stereo_luma_probe:'
 PRESENTER_UPLOAD = 'native_stereo_presenter_frame: status=new '
 PRESENTER_SUBMIT = 'native_stereo_presenter_timing: status=ok '
+TAGGED_UPLOAD = 'native_stereo_luma_presenter: stage=upload '
+TAGGED_SUBMIT = 'native_stereo_luma_presenter: stage=submit '
 SUBMIT_REJECTIONS = {'source_authorization_rejected', 'capture_epoch_missing',
                      'presentation_owner_changed', 'producer_end_frame_failed',
                      'queue_registration_rejected'}
@@ -27,8 +29,16 @@ def presenter_fields(line):
 def positive_identity(row, field):
     value = row[field]
     if not re.fullmatch(r'[1-9][0-9]*', value) or int(value) >= 2**64:
-        raise ValueError(f'Invalid presenter {field}')
+        raise ValueError(f'Invalid {field} identity')
     return int(value)
+
+
+def presenter_route_identity(row):
+    if 'route_present_sequence' not in row:
+        return {}
+    return dict(routePresentSequence=positive_identity(row, 'route_present_sequence'),
+                device=positive_identity(row, 'device'),
+                generation=positive_identity(row, 'generation'))
 
 
 def presenter_upload(line):
@@ -41,7 +51,7 @@ def presenter_upload(line):
     age = float(row['frame_age_ms'])
     if not math.isfinite(age) or age < 0:
         raise ValueError('Invalid presenter frame age')
-    return dict(frame=frame, pose=pose, generation=generation, frameAgeMs=age)
+    return dict(frame=frame, pose=pose, generation=generation, frameAgeMs=age) | presenter_route_identity(row)
 
 
 def presenter_submission(line):
@@ -54,7 +64,14 @@ def presenter_submission(line):
         raise ValueError('Invalid presenter submission content')
     return dict(frame=positive_identity(row, 'capture_sequence'),
                 pose=positive_identity(row, 'render_pose_sequence'),
-                submitSequence=positive_identity(row, 'submit_sequence'), content=row['content'])
+                submitSequence=positive_identity(row, 'submit_sequence'),
+                content=row['content']) | presenter_route_identity(row)
+
+
+def matches_presenter_route(receipt, route, expected_tag):
+    return (receipt.get('routePresentSequence') == expected_tag and
+            (expected_tag is None or
+             (receipt['device'], receipt['generation']) == (route['device'], route['generation'])))
 
 def output_route(line):
     pairs = line[len(PREFIX):].strip().split(';')
@@ -79,6 +96,9 @@ def output_route(line):
     rejection = row.get('submit_rejection')
     if rejection is not None and (submit != 'rejected' or rejection not in SUBMIT_REJECTIONS):
         raise ValueError('Invalid submit rejection reason')
+    sample_link = row.get('sample_link')
+    if sample_link not in (None, 'present_sequence'):
+        raise ValueError('Invalid output route sample linkage')
     captures=(row['left_capture'], row['right_capture'])
     rejected=submit=='rejected' or 'rejected' in captures
     accepted=submit=='accepted' and all(capture=='accepted' for capture in captures)
@@ -89,7 +109,8 @@ def output_route(line):
                 presentHresult=row['present_hr'], leftWrapper=row['left_wrapper'], rightWrapper=row['right_wrapper'],
                 leftCapture=row['left_capture'], rightCapture=row['right_capture'], submitCallback=submit,
                 submitRejection=rejection,
-                naturalComplete=row['natural_complete']=='1', outcome=outcome, samples={})
+                naturalComplete=row['natural_complete']=='1', outcome=outcome,
+                sampleLink=sample_link, samples={})
 
 def analyze(text):
     report = dict(schema=1, status='rejected', cause=None, headsetValidated=False,
@@ -119,17 +140,22 @@ def analyze(text):
         uploads, submissions = defaultdict(list), defaultdict(list)
         reset_epoch=0
         for i,line in enumerate(lines):
-            if start < i < end and line.startswith(PRESENTER_UPLOAD):
+            if start < i < end and line.startswith((PRESENTER_UPLOAD, TAGGED_UPLOAD)):
                 try:
                     upload = presenter_upload(line)
+                    if line.startswith(TAGGED_UPLOAD) and (not upload or 'routePresentSequence' not in upload):
+                        raise ValueError('Missing tagged upload identity')
                     if upload is not None:
                         uploads[reset_epoch,upload['frame'],upload['pose']].append((i + 1, upload))
                 except (KeyError, ValueError, OverflowError):
                     report['presenterCorrelationEligible'] = False
                 continue
-            if start < i < end and line.startswith(PRESENTER_SUBMIT):
+            if start < i < end and line.startswith((PRESENTER_SUBMIT, TAGGED_SUBMIT)):
                 try:
                     submission = presenter_submission(line)
+                    if line.startswith(TAGGED_SUBMIT) and (not submission or 'routePresentSequence' not in submission
+                                                           or submission['content'] != 'new'):
+                        raise ValueError('Invalid tagged new submission receipt')
                     if submission is not None:
                         submissions[reset_epoch,submission['frame'],submission['pose']].append((i + 1, submission))
                 except (KeyError, ValueError, OverflowError):
@@ -165,6 +191,11 @@ def analyze(text):
             if old and time<=old['time_ns']: raise ValueError('Non-monotonic sample timestamp')
             sample=dict(stream=stream,sequence=sequence,time_ns=time,generation=generation,
                         poseSequence=int(row['pose_sequence']),mean=mean,whiteFraction=white)
+            if 'route_present_sequence' in row:
+                present = positive_identity(row, 'route_present_sequence')
+                if stream == 'desktop' and present != sequence:
+                    raise ValueError('Desktop route tag does not match its sample sequence')
+                sample['routePresentSequence'] = present
             samples[reset_epoch,stream,generation,row['device'],sequence,sample['poseSequence']].append((row['source'],sample))
             entry=report['streams'].setdefault(stream,dict(samples=0,maxMean=0,maxWhiteFraction=0,maxReadbackMs=0))
             entry['samples']+=1
@@ -182,25 +213,34 @@ def analyze(text):
         for epoch,route in routes:
             route_counts[epoch,route['frameSequence'],route['poseSequence']] += 1
         for epoch,route in routes:
+            expected_tag = route['presentSequence'] if route['sampleLink'] else None
             for stream,sequence in (('left',route['frameSequence']),('right',route['frameSequence']),
                                     ('desktop',route['presentSequence'])):
                 if stream!='desktop' and route[stream+'Wrapper']!='complete':
                     continue
                 matches=samples.get((epoch,stream,route['generation'],str(route['device']),sequence,route['poseSequence']),[])
+                matches = [(source, sample) for source, sample in matches
+                           if sample.get('routePresentSequence') == expected_tag]
                 if stream=='desktop':
                     matches=[(source,sample) for source,sample in matches
                              if route['primaryBackbuffer'] and source==str(route['primaryBackbuffer'])]
                 if len(matches)==1:
                     route['samples'][stream]=dict(matches[0][1],source=matches[0][0])
             key = (epoch,route['frameSequence'],route['poseSequence'])
-            candidates = uploads[key]
-            if report['presenterCorrelationEligible'] and route_counts[key] == 1 and len(candidates) == 1:
+            candidates = [(line, upload) for line, upload in uploads[key]
+                          if matches_presenter_route(upload, route, expected_tag)]
+            presenter_route_eligible = expected_tag is None or route['outcome'] == 'accepted'
+            if (presenter_route_eligible and report['presenterCorrelationEligible']
+                    and route_counts[key] == 1 and len(candidates) == 1):
                 upload_line,upload = candidates[0]
                 if upload_line > route['logLine'] and upload['generation'] == route['generation']:
                     observed = [(line,submission) for line,submission in submissions[key]
-                                if line > upload_line]
+                                if line > upload_line and matches_presenter_route(submission, route, expected_tag)]
                     sequences = [entry['submitSequence'] for _,entry in observed]
-                    if len(sequences) == len(set(sequences)):
+                    contents = [entry['content'] for _,entry in observed]
+                    # Sparse legacy logging may omit the first new submission.
+                    # A single upload can only become new content once.
+                    if sequences == sorted(set(sequences)) and 'new' not in contents[1:]:
                         route['presenter'] = dict(
                             upload=dict(logLine=upload_line, frameAgeMs=upload['frameAgeMs']),
                             successfulOpenVrSubmissions=[dict(logLine=line, submitSequence=entry['submitSequence'],
@@ -210,8 +250,16 @@ def analyze(text):
         for outcome in ('accepted','rejected','other'):
             selected = [route for route in report['outputRoutes'] if route['outcome'] == outcome]
             presenters = [route['presenter'] for route in selected if 'presenter' in route]
+            both_eyes = [route for route in selected if {'left', 'right'} <= route['samples'].keys()]
+            all_pixels = [route for route in both_eyes if 'desktop' in route['samples']]
             coverage[outcome] = dict(
                 routes=len(selected),
+                bothEyeSamplesObserved=len(both_eyes),
+                bothEyesAndDesktopObserved=len(all_pixels),
+                bothEyesDesktopAndNewOpenVrObserved=sum(any(
+                    item['content'] == 'new'
+                    for item in route.get('presenter', {}).get('successfulOpenVrSubmissions', []))
+                    for route in all_pixels),
                 presenterUploadsObserved=len(presenters),
                 newOpenVrSubmissionsObserved=sum(any(
                     item['content'] == 'new' for item in presenter['successfulOpenVrSubmissions'])

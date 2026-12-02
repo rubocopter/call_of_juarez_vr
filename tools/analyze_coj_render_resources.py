@@ -216,6 +216,7 @@ def analyze_sprite_ordering(lines, start, end, scopes):
                     raise ValueError('Sprite owner changed within traversal')
                 if stage == 'flush_begin':
                     active['flushOwner'] = owner
+                    active['flushBeginLine'] = index+1
                 if stage == 'flush_end' and owner != active['flushOwner']:
                     raise ValueError('Renderer owner changed within flush')
                 active['states'].append(list(states))
@@ -227,7 +228,8 @@ def analyze_sprite_ordering(lines, start, end, scopes):
                         generationQualified=native_generation is not None,
                         presentSequence=present, passSequence=sequence,
                         target=target, extent=[final['width'], final['height']],
-                        beginLine=active['beginLine'], endLine=index+1, eyeEndLine=pair['endLine'],
+                        beginLine=active['beginLine'], flushBeginLine=active['flushBeginLine'],
+                        endLine=index+1, eyeEndLine=pair['endLine'],
                         spriteOwner=active['spriteOwner'], flushOwner=active['flushOwner'],
                         stageStates=active['states']))
                     active = None
@@ -769,6 +771,58 @@ def analyze_hud_batches(lines, start, end, canonical):
     return result
 
 
+def correlate_hud_targets(hud, sprite_ordering):
+    """Compare sampled RT0 descriptors within the same natural HUD pass."""
+    result = dict(status='incomplete', correlationOnly=True, lifetimeQualified=False,
+                  captureAdmitted=False, occlusionAdmitted=False, matches=[],
+                  unmatchedPasses=[], errors=[])
+    boundaries = sprite_ordering['passes'] if sprite_ordering.get('status') == 'observed' else []
+    identity = (('thread', 'thread'), ('frame', 'frame'), ('device', 'device'),
+                ('nativeGeneration', 'deviceGeneration'), ('continuityEpoch', 'probeEpoch'),
+                ('present', 'presentSequence'), ('spriteOwner', 'spriteOwner'),
+                ('flushOwner', 'flushOwner'))
+    for batch in hud['passes']:
+        candidates = [p for p in boundaries if p['passSequence'] == batch['pass']]
+        if not candidates:
+            result['unmatchedPasses'].append(batch['pass'])
+            continue
+        if len(candidates) != 1:
+            result['errors'].append(f"Pass {batch['pass']}: ambiguous native boundary sequence")
+            continue
+        boundary = candidates[0]
+        conflicts = [key for key, other in identity if batch[key] != boundary[other]]
+        if batch['option'] != 0:
+            conflicts.append('option')
+        if batch['line'] <= boundary['flushBeginLine']:
+            conflicts.append('log order')
+        if conflicts:
+            result['errors'].append(f"Pass {batch['pass']}: conflicting " + ', '.join(conflicts))
+            continue
+        counts = dict(sameTarget=0, otherTarget=0, descriptorMismatch=0)
+        records = []
+        for record in batch['records']:
+            rt0 = record['rt0']
+            if rt0['object'] != boundary['target']:
+                relation = 'otherTarget'
+            elif ([rt0['width'], rt0['height']] != boundary['extent'] or rt0['format'] != 21):
+                relation = 'descriptorMismatch'
+            else:
+                relation = 'sameTarget'
+            counts[relation] += record['repeat']
+            records.append(dict(ordinal=record['ordinal'], repeat=record['repeat'],
+                                phase=record['phase'], targetRelation=relation, rt0=rt0))
+        result['matches'].append(dict(**{'pass': batch['pass']}, frame=batch['frame'],
+                                      batchLine=batch['line'], boundaryBeginLine=boundary['beginLine'],
+                                      boundaryEndLine=boundary['endLine'], eyeEndLine=boundary['eyeEndLine'],
+                                      target=boundary['target'], extent=boundary['extent'],
+                                      drawCounts=counts, records=records))
+    if not result['matches']:
+        result['errors'].append('No complete HUD batch correlated to a sampled native pass')
+    if result['matches'] and not result['errors'] and not result['unmatchedPasses'] and hud['status'] == 'observed':
+        result['status'] = 'observed'
+    return result
+
+
 def analyze(text):
     report = dict(schema=1, status='incomplete', readOnly=True, resizingAdmitted=False,
                   coverage='binding_state_only', headsetValidated=False,
@@ -896,6 +950,8 @@ def analyze(text):
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as error:
         report['errors'].append(str(error))
     report['hudBatch'] = analyze_hud_batches(native_lines, start, end, report['status'] == 'observed')
+    report['hudBatch']['targetCorrelation'] = correlate_hud_targets(
+        report['hudBatch'], report.get('desktopSpriteOrdering', {}))
     return report
 
 

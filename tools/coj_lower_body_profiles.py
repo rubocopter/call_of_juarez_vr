@@ -1,8 +1,10 @@
 """Read-only, original-archive-bound Ray/Billy authored leg pose sampler.
 
-Example (original backup required when staged):
+Examples (original backup required when staged):
   python -B tools/coj_lower_body_profiles.py --data0-pak ORIGINAL --model Billy \
       --track Unarmed_WalkForward --frame 9.25
+  python -B tools/coj_lower_body_profiles.py --data0-pak ORIGINAL --model Billy \
+      --track Unarmed_WalkForward --distance-cm 58.61875
 
 Prints one bounded derived pose as JSON; never writes/exports archive members.
 No native SetFrame, animation update, audio, footsteps or MakeNoise calls.
@@ -17,6 +19,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import struct
@@ -39,6 +42,7 @@ _SCRIPTS = {
 MAX_ARCHIVE_BYTES = 1024*1024*1024
 MAX_MEMBER_BYTES = 4*1024*1024
 MAX_SCRIPT_BYTES = 128*1024
+_TICKS_PER_FRAME = 160
 _NAMES = ('Bip01', 'Bip01 Pelvis', 'Bip01 L Thigh', 'Bip01 L Calf', 'Bip01 L Foot',
           'Bip01 L Toe0', 'Bip01 R Thigh', 'Bip01 R Calf', 'Bip01 R Foot', 'Bip01 R Toe0')
 _INDICES = {'Ray': (0, 2, 3, 4, 5, 6, 9, 10, 11, 12), 'Billy': (3, 5, 6, 7, 8, 9, 11, 12, 13, 14)}
@@ -77,6 +81,24 @@ for _suffix, _end, _distance in (('WalkForward', 37, 234.475), ('WalkBackward', 
 for _side in 'LR':
     for _phase, _begin, _end, _rate in (('Beg', 7, 25, 45.), ('Loop', 25, 26, 1.), ('End', 25, 7, 45.)):
         TRACKS[f'Unarmed_Step{_side}{_phase}'] = _track('Step'+_side, _begin, _end, _rate, 'authored_rate')
+
+
+def walk_cycle_frame(track_name, distance_cm):
+    """Map accumulated distance in one selected walk direction to a clip frame."""
+    spec = TRACKS.get(track_name)
+    if spec is None or spec.parameter_semantics != 'movement_distance_cm_per_cycle':
+        raise ValueError('distance sampling requires an active distance-normalized walk track')
+    distance = _number(distance_cm, 0., sys.float_info.max, 'walk distance in centimetres')
+    start, end = spec.frames
+    period = spec.parameter
+    remainder = math.fmod(distance, period)
+    # A rounded whole-cycle distance can be one ULP to either side of the
+    # seam. Snap only while that ULP is smaller than one native animation tick.
+    roundoff = math.ulp(distance)
+    if roundoff < period / ((end-start)*_TICKS_PER_FRAME) and min(remainder, period-remainder) <= roundoff:
+        remainder = 0.
+    phase = remainder / period
+    return phase, start + phase * (end-start)
 
 
 @dataclass(frozen=True)
@@ -228,10 +250,29 @@ def sample_original(data0_path, model, track_name, authored_frame, *, pelvis_wor
     Optional pelvis_world is a caller-supplied native rigid frame, NOT proof of
     a retained live actor, render order, grounding or reversible body ownership.
     """
+    return sample_original_frames(data0_path, model, track_name, [authored_frame],
+                                  pelvis_world=pelvis_world)[0]
+
+
+def sample_original_frames(data0_path, model, track_name, authored_frames, *, pelvis_world=None):
+    """Sample a bounded batch after admitting the original resources once."""
+    return sample_original_frame_batches(data0_path, model, track_name, [authored_frames],
+                                         pelvis_world=pelvis_world)[0]
+
+
+def sample_original_frame_batches(data0_path, model, track_name, authored_batches, *, pelvis_world=None):
+    """Sample a bounded sequence of frame grids from the same admitted resources."""
     if model not in MESH_HASHES or track_name not in TRACKS:
         raise ValueError('unknown model/active lower-body track')
     spec = TRACKS[track_name]
-    frame = _number(authored_frame, min(spec.frames), max(spec.frames), 'clip frame')
+    if not isinstance(authored_batches, (list, tuple)) or not 1 <= len(authored_batches) <= 17:
+        raise ValueError('expected 1 to 17 authored frame batches')
+    batches = []
+    for authored_frames in authored_batches:
+        if not isinstance(authored_frames, (list, tuple)) or not 1 <= len(authored_frames) <= 64:
+            raise ValueError('expected 1 to 64 authored frames')
+        batches.append([_number(frame, min(spec.frames), max(spec.frames), 'clip frame')
+                        for frame in authored_frames])
     if pelvis_world is not None:
         pelvis_world = validate_matrix(pelvis_world)
     with _original(data0_path) as archive:
@@ -258,6 +299,14 @@ def sample_original(data0_path, model, track_name, authored_frame, *, pelvis_wor
         chain = parse_bind_chain(mesh, model)
         data, clip_source = _read(archive, spec.resource, spec.sha256)
         animation = parse_anm(data)
+    definition_line = texts[roots[2]].count('\n', 0, calls[0].start())+1
+    return [[_sample_admitted(model, track_name, spec, frame, pelvis_world, chain,
+                              animation, mesh_source, clip_source, script_sources, definition_line)
+             for frame in frames] for frames in batches]
+
+
+def _sample_admitted(model, track_name, spec, frame, pelvis_world, chain, animation,
+                     mesh_source, clip_source, script_sources, definition_line):
     anchor = chain.nodes[1].world if pelvis_world is None else pelvis_world
     locals_, poses = {}, {}
     for node in chain.nodes:
@@ -271,7 +320,7 @@ def sample_original(data0_path, model, track_name, authored_frame, *, pelvis_wor
         row.update(poses[row['name']], anm_record=bone.record_index, anm_name_hash=bone.name_hash,
                    rotation_mode=bone.mode, record_flags=bone.flags)
     bind_identity = hashlib.sha256(b''.join(struct.pack('<16f', *n.local) for n in chain.nodes)).hexdigest()
-    ticks = int(struct.unpack('<f', struct.pack('<f', frame))[0]*160)
+    ticks = int(struct.unpack('<f', struct.pack('<f', frame))[0]*_TICKS_PER_FRAME)
     anchor_identity = hashlib.sha256(struct.pack('<16f', *anchor)).hexdigest()
     pose_identity = {
         'contract': 'coj-anm1-10015-type3-native-legs-v1', 'archive': DATA0_SHA256,
@@ -288,7 +337,7 @@ def sample_original(data0_path, model, track_name, authored_frame, *, pelvis_wor
         'binding': {'mesh': mesh_source, 'chain_local_sha256': bind_identity,
                     'nodes': [{'name': n.name, 'mesh_index': n.mesh_index, 'parent_index': n.parent_index} for n in chain.nodes]},
         'clip': {'track': track_name, 'source': clip_source, 'script_chain': script_sources,
-                 'definition_line': texts[roots[2]].count('\n', 0, calls[0].start())+1,
+                 'definition_line': definition_line,
                  'authored_frame_interval': spec.frames, 'authored_frame': frame,
                  'native_truncated_ticks': ticks,
                  'authored_parameter': spec.parameter, 'parameter_semantics': spec.parameter_semantics},
@@ -301,10 +350,21 @@ def sample_original(data0_path, model, track_name, authored_frame, *, pelvis_wor
             'Pure mathematical sample; no original animation events are evaluated or replayed.',
             'Eight authored leg locals only; root/pelvis channels are diagnostic and are not applied.',
             'No runtime owner/generation, native lifetime, both-eye restore transaction, physical gait eligibility or headset validation.',
-            'Caller chooses an absolute authored frame; no looping, clip blending, stick/HMD phase or event clock policy.',
+            'Offline phase input only; no clip blending, stick/HMD classification or event clock policy.',
             'Bind matrices identify geometry; runtime use still requires fresh retained actor/local-frame identity.',
         ],
     }
+
+
+def sample_original_distance(data0_path, model, track_name, distance_cm, *, pelvis_world=None):
+    phase, frame = walk_cycle_frame(track_name, distance_cm)
+    result = sample_original(data0_path, model, track_name, frame, pelvis_world=pelvis_world)
+    result['walk_cycle'] = {
+        'distance_cm': float(distance_cm),
+        'authored_distance_cm_per_cycle': result['clip']['authored_parameter'],
+        'phase': phase,
+    }
+    return result
 
 
 def main(argv=None):
@@ -312,10 +372,15 @@ def main(argv=None):
     parser.add_argument('--data0-pak', type=Path, required=True, help='explicit original or original backup, read-only')
     parser.add_argument('--model', choices=tuple(MESH_HASHES), required=True)
     parser.add_argument('--track', choices=tuple(TRACKS), required=True)
-    parser.add_argument('--frame', type=float, required=True, help='absolute authored frame inside selected track interval')
+    position = parser.add_mutually_exclusive_group(required=True)
+    position.add_argument('--frame', type=float, help='absolute authored frame inside selected track interval')
+    position.add_argument('--distance-cm', type=float, help='accumulated distance for the selected walk track')
     args = parser.parse_args(argv)
     try:
-        report = sample_original(args.data0_pak, args.model, args.track, args.frame)
+        if args.distance_cm is None:
+            report = sample_original(args.data0_pak, args.model, args.track, args.frame)
+        else:
+            report = sample_original_distance(args.data0_pak, args.model, args.track, args.distance_cm)
         print(json.dumps(report, indent=2, allow_nan=False))
         return 0
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:

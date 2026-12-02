@@ -12,11 +12,13 @@ from pathlib import Path, PureWindowsPath
 import re
 
 EVENT = re.compile(r'camera_probe_event: event=(\w+) result=(\w+) detail=(.*)$')
+EVENT_NAME = re.compile(r'camera_probe_event: event=(\w+)')
 # Retain malformed diagnostic results for rejection rather than silently
 # filtering them out with the legacy event grammar.
 STRICT_OBSERVATIONS = ('indexed_native_reload', 'winchester_loading_geometry', 'remington_loading_geometry',
                        'manual_reload_mouth_preview', 'mounted_native_motion', 'mounted_comfort_motion',
-                       'dynamite_motion', 'dynamite_lifecycle')
+                       'dynamite_motion', 'dynamite_lifecycle', 'body_lower_render_probe',
+                       'body_physical_walk_pose', 'body_physical_walk_phase')
 STRICT_OBSERVATION_EVENT = re.compile(
     r'camera_probe_event: event=(' + '|'.join(STRICT_OBSERVATIONS) + r') result=(.*?) detail=(.*)$')
 IDENTITY = re.compile(r'run_start: run_id=(\S+) build_manifest_id=(\S+)(?:\s|$)')
@@ -148,9 +150,25 @@ def verify_inventory(root):
 
 
 def read_events(log, evidence, *, extra_events=()):
+    return parse_events(log.read_text(encoding='utf-8-sig').splitlines(), evidence,
+                        extra_events=extra_events)
+
+
+def process_id(lines, run_id, build_id):
+    markers = [line for line in lines if line.startswith('run_start:')]
+    if len(markers) != 1:
+        raise ValueError('Expected one process start marker')
+    marker = re.fullmatch(r'run_start: run_id=(\S+) build_manifest_id=(\S+) pid=(\d+)', markers[0])
+    if not marker or marker.groups()[:2] != (run_id, build_id) or int(marker[3]) < 1:
+        raise ValueError('Missing or inconsistent native process identity')
+    return int(marker[3])
+
+
+def parse_events(lines, evidence, *, extra_events=(), only_events=None):
     events, starts, ends = [], [], []
+    selected = RELEVANT.union(extra_events) if only_events is None else set(only_events)
     inside = False
-    for number, line in enumerate(log.read_text(encoding='utf-8-sig').splitlines(), 1):
+    for number, line in enumerate(lines, 1):
         start, end = IDENTITY.search(line), END.search(line)
         if start:
             if starts or ends or end or start.groups() != (evidence['runId'], evidence['buildManifestId']):
@@ -162,21 +180,21 @@ def read_events(log, evidence, *, extra_events=()):
                 raise ValueError('Foreign, repeated or out-of-order runtime end')
             ends.append(end[1])
             inside = False
-        match = STRICT_OBSERVATION_EVENT.search(line) or EVENT.search(line)
-        feedback = RENDER_FEEDBACK.search(line) if not match else None
-        if inside and not match:
-            malformed_observation = next((name for name in STRICT_OBSERVATIONS
-                                         if name in RELEVANT.union(extra_events) and re.search(
-                                             rf'camera_probe_event: event={name}(?:\s|$)',line)), None)
-            if malformed_observation:
-                events.append(dict(line=number, event=malformed_observation, result='', fields={},raw_detail=line,
-                                   parse_issues=['malformed_event_envelope']))
-                continue
-        if inside and ((match and match[1] in RELEVANT.union(extra_events)) or feedback):
+        # Native diagnostic detail can quote another event. Select the outer
+        # envelope before deciding how its fields are parsed.
+        outer = EVENT_NAME.search(line)
+        strict = bool(outer and outer[1] in STRICT_OBSERVATIONS)
+        grammar = STRICT_OBSERVATION_EVENT if strict else EVENT
+        match = grammar.match(line, outer.start()) if outer else None
+        feedback = RENDER_FEEDBACK.search(line) if not outer and only_events is None else None
+        if inside and not match and strict and outer[1] in selected:
+            events.append(dict(line=number, event=outer[1], result='', fields={}, raw_detail=line,
+                               parse_issues=['malformed_event_envelope']))
+            continue
+        if inside and ((match and match[1] in selected) or feedback):
             # Error descriptions can contain semicolons/key-like text. Treat the
             # trailing opaque detail as data, never extra telemetry or instructions.
             fields, parse_issues = {}, []
-            strict = bool(match and match[1] in STRICT_OBSERVATIONS)
             for pair in (match[3] if match else feedback[2]).split(';'):
                 if '=' not in pair:
                     if strict:

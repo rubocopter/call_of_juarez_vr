@@ -42,6 +42,16 @@ def openvr_success():
             'content=new;left_result=0;right_result=0\n')
 
 
+def tagged_presenter_receipts():
+    upload = presenter_upload().replace('native_stereo_presenter_frame: status=new ',
+                                        'native_stereo_luma_presenter: stage=upload ').rstrip()
+    submit = openvr_success().replace('native_stereo_presenter_timing: status=ok ',
+                                     'native_stereo_luma_presenter: stage=submit ').rstrip()
+    upload += ';device=123;route_present_sequence=7\n'
+    submit += ';device=123;generation=2;route_present_sequence=7\n'
+    return upload, submit
+
+
 class LumaAnalysis(unittest.TestCase):
     def test_rejected_eye_route_joins_eye_and_desktop_on_distinct_sequences(self):
         desktop = sample('desktop',7,50,.1).replace('pose_sequence=57','pose_sequence=53')
@@ -115,9 +125,69 @@ class LumaAnalysis(unittest.TestCase):
         self.assertLess(route['logLine'], route['presenter']['upload']['logLine'])
         self.assertEqual(report['outputRouteCoverage']['accepted'], dict(
             routes=1, presenterUploadsObserved=1, newOpenVrSubmissionsObserved=1,
-            repeatedOpenVrSubmissionsObserved=1))
+            repeatedOpenVrSubmissionsObserved=1, bothEyeSamplesObserved=0,
+            bothEyesAndDesktopObserved=0, bothEyesDesktopAndNewOpenVrObserved=0))
         self.assertFalse(report['headsetValidated'])
         self.assertIsNone(report['cause'])
+
+    def test_explicit_present_tag_joins_static_samples_and_reports_full_coverage(self):
+        witnessed_route = accepted_route().rstrip() + ';sample_link=present_sequence\n'
+        left = sample('left', 3, 40, 0).rstrip() + ';route_present_sequence=7\n'
+        right = left.replace('stream=left', 'stream=right')
+        desktop = left.replace('stream=left;sequence=3;', 'stream=desktop;sequence=7;')
+        upload, submit = tagged_presenter_receipts()
+        for right_sample, both_eyes in ((right, 1),
+                                       (right.replace('route_present_sequence=7', 'route_present_sequence=8'), 0),
+                                       (sample('right', 3, 40, 0), 0)):
+            with self.subTest(both_eyes=both_eyes):
+                log = (START + witnessed_route + upload + presenter_upload() + submit + openvr_success()
+                       + left + right_sample + desktop + END)
+                report = luma.analyze(log)
+                self.assertEqual(report['status'], 'observed')
+                route, = report['outputRoutes']
+                self.assertEqual(route['samples']['desktop']['routePresentSequence'], 7)
+                self.assertEqual('right' in route['samples'], bool(both_eyes))
+                coverage = report['outputRouteCoverage']['accepted']
+                self.assertEqual(coverage['bothEyeSamplesObserved'], both_eyes)
+                self.assertEqual(coverage['bothEyesAndDesktopObserved'], both_eyes)
+                self.assertEqual(coverage['bothEyesDesktopAndNewOpenVrObserved'], both_eyes)
+                self.assertEqual(len(route['presenter']['successfulOpenVrSubmissions']), 1)
+                self.assertEqual(report['brightJumps'], [])
+                self.assertFalse(report['headsetValidated'])
+
+    def test_tagged_presenter_receipts_require_the_same_present_device_and_generation(self):
+        route = accepted_route().rstrip() + ';sample_link=present_sequence\n'
+        upload, submit = tagged_presenter_receipts()
+        for candidate in (presenter_upload(), upload.replace('device=123', 'device=321'),
+                          upload.replace('route_present_sequence=7', 'route_present_sequence=8')):
+            with self.subTest(candidate=candidate):
+                report = luma.analyze(START + route + candidate + submit + END)
+                self.assertNotIn('presenter', report['outputRoutes'][0])
+        for candidate in (openvr_success(), submit.replace('generation=2', 'generation=3'),
+                          submit.replace('device=123', 'device=321'),
+                          submit.replace('route_present_sequence=7', 'route_present_sequence=8')):
+            with self.subTest(candidate=candidate):
+                report = luma.analyze(START + route + upload + candidate + END)
+                self.assertEqual(report['outputRoutes'][0]['presenter']['successfulOpenVrSubmissions'], [])
+
+    def test_tagged_presenter_receipts_cannot_qualify_a_rejected_route(self):
+        route = accepted_route().replace('submit_callback=accepted', 'submit_callback=rejected')
+        route = route.rstrip() + ';sample_link=present_sequence\n'
+        upload, submit = tagged_presenter_receipts()
+        report = luma.analyze(START + route + upload + submit + END)
+        self.assertEqual(report['status'], 'observed')
+        self.assertNotIn('presenter', report['outputRoutes'][0])
+        self.assertEqual(report['outputRouteCoverage']['rejected']['newOpenVrSubmissionsObserved'], 0)
+
+    def test_desktop_present_tag_must_equal_its_own_sequence(self):
+        desktop = sample('desktop', 7, 50, .1).rstrip() + ';route_present_sequence=8\n'
+        self.assertEqual(luma.analyze(START + rejected_route() + desktop + END)['status'], 'rejected')
+
+    def test_legacy_route_only_joins_untagged_samples(self):
+        left = sample('left', 3, 42, 0).rstrip() + ';route_present_sequence=8\n'
+        report = luma.analyze(START + rejected_route() + left + END)
+        self.assertEqual(report['status'], 'observed')
+        self.assertEqual(report['outputRoutes'][0]['samples'], {})
 
     def test_presenter_correlation_requires_unique_ordered_generation_and_pose(self):
         route = accepted_route()
@@ -154,6 +224,36 @@ class LumaAnalysis(unittest.TestCase):
         report = luma.analyze(START + route + success + upload + END)
         self.assertEqual(report['outputRoutes'][0]['presenter']['successfulOpenVrSubmissions'], [])
         report = luma.analyze(START + route + upload + success + success + END)
+        self.assertNotIn('presenter', report['outputRoutes'][0])
+
+    def test_one_upload_cannot_produce_two_new_submissions_or_new_after_repeated(self):
+        new = openvr_success()
+        later_new = new.replace('submit_sequence=41', 'submit_sequence=42')
+        repeated = new.replace('content=new', 'content=repeated')
+        for receipts in (new + later_new, repeated + later_new):
+            with self.subTest(receipts=receipts):
+                report = luma.analyze(START + accepted_route() + presenter_upload() + receipts + END)
+                self.assertEqual(report['status'], 'observed')
+                self.assertNotIn('presenter', report['outputRoutes'][0])
+        # Sparse legacy logging may miss the first successful new submit.
+        report = luma.analyze(START + accepted_route() + presenter_upload() + repeated + END)
+        self.assertEqual(report['outputRoutes'][0]['presenter']['successfulOpenVrSubmissions'][0]['content'],
+                         'repeated')
+
+    def test_submit_sequence_must_increase_in_log_order(self):
+        new = openvr_success()
+        repeated = new.replace('content=new', 'content=repeated')
+        earlier = repeated.replace('submit_sequence=41', 'submit_sequence=40')
+        report = luma.analyze(START + accepted_route() + presenter_upload() + new + earlier + END)
+        self.assertEqual(report['status'], 'observed')
+        self.assertNotIn('presenter', report['outputRoutes'][0])
+
+    def test_tagged_receipt_only_describes_first_successful_new_submit(self):
+        route = accepted_route().rstrip() + ';sample_link=present_sequence\n'
+        upload, submit = tagged_presenter_receipts()
+        report = luma.analyze(START + route + upload + submit.replace('content=new', 'content=repeated') + END)
+        self.assertEqual(report['status'], 'observed')
+        self.assertFalse(report['presenterCorrelationEligible'])
         self.assertNotIn('presenter', report['outputRoutes'][0])
 
     def test_invalid_presenter_metadata_preserves_pixel_analysis_without_join(self):

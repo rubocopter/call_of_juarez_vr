@@ -26,7 +26,8 @@ param(
     [switch]$HeadTrackedAudio,
     [switch]$FrameLumaProbe,
     [ValidateSet('off','2560x1440','2560x1920')]
-    [string]$IndependentEyeResolution = 'off'
+    [string]$IndependentEyeResolution = 'off',
+    [switch]$RevolverFlourish
 )
 
 $ErrorActionPreference = "Stop"
@@ -262,6 +263,9 @@ if ($null -ne $NeuralCandidate -and -not $IsNativeStereo) {
 }
 $NeuralConfigAsset = if ($IsNativeStereo) { New-CojvrNeuralConfigAsset $GameDirectory $NeuralCandidate } else { $null }
 $ManagePlayerArchive = $IsNativeStereo
+if ($RevolverFlourish -and (-not $IsNativeStereo -or -not $IndependentHands)) {
+    throw 'RevolverFlourish requires native stereo with independent hands.'
+}
 if ($IndependentHands -and -not $IsNativeStereo) { throw "Independent hands require the native-stereo candidate." }
 if ($ReloadWaitProbe -and (-not $IsNativeStereo -or -not $IndependentHands)) {
     throw "ReloadWaitProbe requires native stereo with independent hands."
@@ -485,6 +489,9 @@ if ($RenderResourceProbe) {
 if ($DynamiteMotion) {
     $CameraControlText = $CameraControlText.Replace('"secondEyeRenderEnabled": true', '"secondEyeRenderEnabled": true, "dynamiteMotion": true')
 }
+$RevolverFlourishJson = $RevolverFlourish.IsPresent.ToString().ToLowerInvariant()
+$CameraControlText = $CameraControlText.Replace('"secondEyeRenderEnabled": true',
+    ('"secondEyeRenderEnabled": true, "revolverFlourish": ' + $RevolverFlourishJson))
 if ($SampledSceneDepth) {
     $CameraControlText = $CameraControlText.Replace('"secondEyeRenderEnabled": true', '"secondEyeRenderEnabled": true, "sampledSceneDepthEnabled": true')
 }
@@ -764,6 +771,7 @@ if ($HadOriginal) {
         winchesterReceiver = $WinchesterReceiver.IsPresent
         renderResourceProbeEnabled = $RenderResourceProbe.IsPresent
         dynamiteMotion = $DynamiteMotion.IsPresent
+        revolverFlourish = $RevolverFlourish.IsPresent
         sampledSceneDepthEnabled = $SampledSceneDepth.IsPresent
         sampledTemporalSequenceEnabled = $TemporalSequence.IsPresent
         frameLumaProbeEnabled = $FrameLumaProbe.IsPresent
@@ -862,6 +870,7 @@ if ($HadOriginal) {
             winchesterReceiver = $WinchesterReceiver.IsPresent
             renderResourceProbeEnabled = $RenderResourceProbe.IsPresent
             dynamiteMotion = $DynamiteMotion.IsPresent
+            revolverFlourish = $RevolverFlourish.IsPresent
             sampledSceneDepthEnabled = $SampledSceneDepth.IsPresent
             sampledTemporalSequenceEnabled = $TemporalSequence.IsPresent
             frameLumaProbeEnabled = $FrameLumaProbe.IsPresent

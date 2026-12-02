@@ -9,10 +9,9 @@ from collections import Counter, defaultdict
 import json
 import math
 from pathlib import Path
-import re
 
 from analyze_coj_manual_reload import (digest, integer, mechanical_vector,
-                                       read_events, verify_inventory)
+                                       process_id, read_events, verify_inventory)
 
 
 # These are conservative analysis horizons measured in render frame sequences,
@@ -236,23 +235,13 @@ def correlate(events, runtime_complete):
                     native_pairs=len(native_pairs), native_unpaired=len(native_unpaired)))
 
 
-def process_id(log, run_id, build_id):
-    markers = [line for line in log.read_text(encoding='utf-8-sig').splitlines()
-               if line.startswith('run_start:')]
-    if len(markers) != 1:
-        raise ValueError('Expected one process start marker')
-    marker = re.fullmatch(r'run_start: run_id=(\S+) build_manifest_id=(\S+) pid=(\d+)', markers[0])
-    if not marker or marker.groups()[:2] != (run_id, build_id) or int(marker[3]) < 1:
-        raise ValueError('Missing or inconsistent native process identity')
-    return int(marker[3])
-
-
 def analyze_evidence(directory):
     root = Path(directory).resolve()
     evidence, _run, paths = verify_inventory(root)
     log = paths['runtime/cojvr.log']
     events = read_events(log, evidence, extra_events=EVENT_TYPES)
-    pid = process_id(log, evidence['runId'], evidence['buildManifestId'])
+    pid = process_id(log.read_text(encoding='utf-8-sig').splitlines(),
+                     evidence['runId'], evidence['buildManifestId'])
     observations = correlate(events, evidence['runtimeEnded'])
     return dict(schemaVersion=1, analysis_type='cojvr-offline-dynamite',
                 headset_validated=False,

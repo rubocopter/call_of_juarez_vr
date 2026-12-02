@@ -847,7 +847,8 @@ bool JavaPlayerBridge::EnsureVm(std::string* error) noexcept {
 }
 
 bool JavaPlayerBridge::RetainBodyRestoreOwner(const std::uint64_t generation) noexcept {
-    if (!being_ || !generation || generation != being_generation_ || body_restore_owner_count_ >= 3)
+    // Pelvis, lower-body pose and two independent arm transactions.
+    if (!being_ || !generation || generation != being_generation_ || body_restore_owner_count_ >= 4)
         return false;
     ++body_restore_owner_count_;
     return true;
@@ -1379,39 +1380,37 @@ bool JavaPlayerBridge::EnsureGameplayInputAccess(void* env, std::string* error) 
     return true;
 }
 
-bool JavaPlayerBridge::TryResolveCampaignBeing(void* env, std::string* error) noexcept {
-    if (!EnsureCampaignAccess(env, error)) return false;
+void* JavaPlayerBridge::ReadCampaignBeing(void* env, std::string* error) noexcept {
+    if (!EnsureCampaignAccess(env, error)) return nullptr;
 
     const auto get_static_object = EnvFunction<GetStaticObjectFieldFn>(env, kGetStaticObjectField);
     const auto is_instance = EnvFunction<IsInstanceOfFn>(env, kIsInstanceOf);
     const auto get_class = EnvFunction<GetObjectClassFn>(env, kGetObjectClass);
     const auto get_method = EnvFunction<GetMethodIdFn>(env, kGetMethodId);
     const auto call_object = EnvFunction<CallObjectMethodAFn>(env, kCallObjectMethodA);
-    const auto is_same = EnvFunction<IsSameObjectFn>(env, kIsSameObject);
-    if (!get_static_object || !is_instance || !get_class || !get_method || !call_object ||
-        !is_same) {
+    if (!get_static_object || !is_instance || !get_class || !get_method || !call_object) {
         SetError(error, "required JNI campaign player discovery functions are unavailable");
-        return false;
+        return nullptr;
     }
 
     void* module = get_static_object(env, lawman_game_class_, active_game_module_field_);
     if (ClearException(env, error, "LawmanGame.sm_cActiveGameModule read failed") || !module) {
         DeleteLocal(env, module);
         SetError(error, "single-player active game module is unavailable");
-        return false;
+        return nullptr;
     }
-    if (is_instance(env, module, lawman_module_single_class_) == 0 ||
-        ClearException(env, error, "LawmanModuleSingle type check failed")) {
+    const bool single = is_instance(env, module, lawman_module_single_class_) != 0;
+    if (ClearException(env, error, "LawmanModuleSingle type check failed") || !single) {
         DeleteLocal(env, module);
         SetError(error, "active game module is not LawmanModuleSingle");
-        return false;
+        return nullptr;
     }
 
     void* module_class = get_class(env, module);
-    if (!module_class || ClearException(env, error, "GetObjectClass(active game module) failed")) {
+    if (ClearException(env, error, "GetObjectClass(active game module) failed") || !module_class) {
         DeleteLocal(env, module_class);
         DeleteLocal(env, module);
-        return false;
+        return nullptr;
     }
     void* get_main_player = get_method(env, module_class, "GetMainPlayer", "()LBeing;");
     const bool method_failed =
@@ -1419,7 +1418,7 @@ bool JavaPlayerBridge::TryResolveCampaignBeing(void* env, std::string* error) no
     DeleteLocal(env, module_class);
     if (method_failed || !get_main_player) {
         DeleteLocal(env, module);
-        return false;
+        return nullptr;
     }
 
     void* local_being = call_object(env, module, get_main_player, nullptr);
@@ -1428,11 +1427,22 @@ bool JavaPlayerBridge::TryResolveCampaignBeing(void* env, std::string* error) no
         !local_being) {
         DeleteLocal(env, local_being);
         SetError(error, "single-player main player is unavailable");
+        return nullptr;
+    }
+    return local_being;
+}
+
+bool JavaPlayerBridge::TryResolveCampaignBeing(void* env, std::string* error) noexcept {
+    const auto is_same = EnvFunction<IsSameObjectFn>(env, kIsSameObject);
+    if (!is_same) {
+        SetError(error, "JNI campaign player identity check is unavailable");
         return false;
     }
-
+    void* local_being = ReadCampaignBeing(env, error);
+    if (!local_being) return false;
     const bool same = being_ && is_same(env, being_, local_being) != 0;
-    if (!same && !ResolveBeingMethods(env, local_being, error)) {
+    if (ClearException(env, error, "campaign player identity check failed") ||
+        (!same && !ResolveBeingMethods(env, local_being, error))) {
         DeleteLocal(env, local_being);
         return false;
     }
@@ -1440,6 +1450,25 @@ bool JavaPlayerBridge::TryResolveCampaignBeing(void* env, std::string* error) no
     campaign_module_fallback_used_ = true;
     single_player_fallback_used_ = false;
     return being_ != nullptr;
+}
+
+bool JavaPlayerBridge::MatchesActiveCampaignBeing(const std::uint64_t generation) noexcept {
+    void* const cached = being_;
+    if (!cached || !generation || generation != being_generation_) return false;
+    void* env = Environment(nullptr);
+    if (!env) return false;
+    const auto is_same = EnvFunction<IsSameObjectFn>(env, kIsSameObject);
+    if (!is_same) return false;
+    void* current = ReadCampaignBeing(env, nullptr);
+    if (!current) return false;
+    if (being_ != cached || being_generation_ != generation) {
+        DeleteLocal(env, current);
+        return false;
+    }
+    const bool same = is_same(env, cached, current) != 0;
+    const bool faulted = ClearException(env, nullptr, "campaign player identity check failed");
+    DeleteLocal(env, current);
+    return !faulted && same && being_ == cached && being_generation_ == generation;
 }
 
 bool JavaPlayerBridge::TryGetActiveGameTimerFrozen(
@@ -4038,6 +4067,183 @@ bool JavaPlayerBridge::ApplyPreparedTrackedWeapon(const int hand, JavaPlayerPosi
     if(TrackedWeaponVisualOnly(hand))return active;
     JavaPlayerPosition direction{};
     return TryGetWeaponBarrel(hand,muzzle,direction,error);
+}
+
+std::uint32_t JavaPlayerBridge::ObserveRevolverFlourishOwner(const int hand,
+    const std::uint64_t player) noexcept {
+    if (hand < 0 || hand > 1) return 0;
+    const auto& overlay = weapon_overlays_[hand];
+    if (!being_ || !overlay.weapon || !overlay.applied || weapon_overlay_faulted_ ||
+        !hand_overlays_[hand].frames.active() || !MatchesActiveCampaignBeing(player)) return 0;
+    void* env = Environment(nullptr);
+    if (!env) return 0;
+    const auto get_class = EnvFunction<GetObjectClassFn>(env,kGetObjectClass);
+    const auto method = EnvFunction<GetMethodIdFn>(env,kGetMethodId);
+    const auto call_object = EnvFunction<CallObjectMethodAFn>(env,kCallObjectMethodA);
+    const auto call_int = EnvFunction<CallIntMethodAFn>(env,kCallIntMethodA);
+    const auto call_bool = EnvFunction<CallBooleanMethodAFn>(env,kCallBooleanMethodA);
+    const auto same = EnvFunction<IsSameObjectFn>(env,kIsSameObject);
+    const auto find = EnvFunction<FindClassFn>(env,kFindClass);
+    if (!get_class || !method || !call_object || !call_int || !call_bool || !same || !find) return 0;
+    struct Locals {
+        void* env;
+        std::array<void*,5> refs{};
+        std::size_t count = 0;
+        void* Keep(void* ref) noexcept { refs[count++] = ref; return ref; }
+        ~Locals() { for (std::size_t i=0; i<count; ++i) DeleteLocal(env,refs[i]); }
+    } locals{env};
+    const auto clean = [&] { return !ClearException(env,nullptr,"revolver flourish owner"); };
+    void* cls = locals.Keep(get_class(env,being_));
+    if (!clean() || !cls) return 0;
+    JValue index{};
+    index.i = hand;
+    for (const char* name : {"IsNotAlive", "IsWeaponReloading"}) {
+        void* getter = method(env,cls,name,"()Z");
+        if (!clean() || !getter) return 0;
+        const auto blocked = call_bool(env,being_,getter,nullptr);
+        if (!clean() || blocked) return 0;
+    }
+    void* attack = method(env,cls,"GetAttackState","(I)Z");
+    if (!clean() || !attack) return 0;
+    const auto attacking = call_bool(env,being_,attack,&index);
+    if (!clean() || attacking) return 0;
+    for (const char* name : {"GetHandStateMashineState", "GetHandStateMashineDestinyState",
+                             "GetDesiredWeaponState", "GetActualWeaponState"}) {
+        void* getter = method(env,cls,name,"(I)I");
+        if (!clean() || !getter) return 0;
+        const int state = call_int(env,being_,getter,&index);
+        if (!clean() || state != 1) return 0;
+    }
+    for (const char* name : {"GetActualWeaponNotEmpty", "GetActiveWeapon", "GetDesiredWeapon"}) {
+        void* getter = method(env,cls,name,"(I)LWeapon;");
+        if (!clean() || !getter) return 0;
+        void* weapon = locals.Keep(call_object(env,being_,getter,&index));
+        if (!clean() || !weapon) return 0;
+        const bool matches = same(env,weapon,overlay.weapon) != 0;
+        if (!clean() || !matches) return 0;
+    }
+    void* weapon_type = locals.Keep(get_class(env,overlay.weapon));
+    if (!clean() || !weapon_type) return 0;
+    constexpr const char* classes[]{"WeaponPistolSchofield", "WeaponPistolSchofield_A",
+        "WeaponPistolSchofield_B", "WeaponPistolPeacemaker", "WeaponPistolWalker",
+        "WeaponPistolFrontier", "WeaponPistolFrontier1878_Regular"};
+    bool admitted = false;
+    for (const char* name : classes) {
+        void* type = find(env,name);
+        const bool available = clean() && type;
+        const bool matches = available && same(env,weapon_type,type);
+        const bool matched = clean() && matches;
+        DeleteLocal(env,type);
+        if (matched) { admitted = true; break; }
+    }
+    if (!admitted) return 0;
+    void* id = method(env,weapon_type,"GetThisID","()I");
+    if (!clean() || !id) return 0;
+    const auto value = static_cast<std::uint32_t>(call_int(env,overlay.weapon,id,nullptr));
+    return clean() && IsCoJNativeObjectIdentity(value) && MatchesActiveCampaignBeing(player) ? value : 0;
+}
+
+std::optional<RevolverFlourishVisualMap> JavaPlayerBridge::PrepareRevolverFlourish(
+    const int hand, const RevolverFlourishPose pose) noexcept {
+    if (hand < 0 || hand > 1 || weapon_overlays_[hand].targets.empty()) return {};
+    const auto& hand_overlay = hand_overlays_[hand];
+    if (!hand_overlay.object || independent_hand_generation_ != being_generation_) return {};
+    ElementWorldBasisTarget pivot{};
+    // Finger11 is the middle joint of the visible index finger. Use the
+    // verified muzzle ray so pitch direction does not depend on mesh axes.
+    const int element = independent_hand_elements_[hand][8];
+    HandIoContext io{this,hand_overlay.object,nullptr};
+    if (element < 0 || !ReadHandFrame(&io,element,pivot)) return {};
+    return BuildRevolverFlourishVisualMap(
+        pose,pivot.position,{0.F,1.F,0.F},weapon_overlays_[hand].plan.muzzle_direction);
+}
+
+bool JavaPlayerBridge::WriteRevolverFlourishFrames(const int hand,
+    const RevolverFlourishVisualMap* map) noexcept {
+    auto& overlay = weapon_overlays_[hand];
+    HandIoContext io{this,overlay.weapon,nullptr};
+    bool wrote = true;
+    const auto& frames = map?overlay.targets:overlay.flourish_preimage;
+    for (std::size_t i=0; i<frames.size(); ++i) {
+        auto target = frames[i];
+        if (map) target = {map->position(target.position),map->direction(target.up),
+                           map->direction(target.forward),true};
+        if (!WriteHandFrame(&io,static_cast<int>(i),target)) {
+            if (map) return false;
+            wrote = false;
+        }
+    }
+    return wrote;
+}
+
+static bool MatchesRevolverFlourishFrame(const ElementWorldBasisTarget& actual,
+    const ElementWorldBasisTarget& expected) noexcept {
+    const auto close = [](runtime::Vec3 a, runtime::Vec3 b, float tolerance) {
+        return std::abs(a.x-b.x)<=tolerance && std::abs(a.y-b.y)<=tolerance &&
+            std::abs(a.z-b.z)<=tolerance;
+    };
+    return close(actual.position,expected.position,.1F) && close(actual.up,expected.up,.02F) &&
+        close(actual.forward,expected.forward,.02F);
+}
+
+bool JavaPlayerBridge::VerifyRevolverFlourishFrames(const int hand,
+    const RevolverFlourishVisualMap* map) noexcept {
+    const auto& overlay = weapon_overlays_[hand];
+    HandIoContext io{this,overlay.weapon,nullptr};
+    const auto& frames = map?overlay.targets:overlay.flourish_preimage;
+    for (std::size_t i=0; i<frames.size(); ++i) {
+        auto expected = frames[i];
+        if (map) expected = {map->position(expected.position),map->direction(expected.up),
+                             map->direction(expected.forward),true};
+        ElementWorldBasisTarget actual{};
+        if (!ReadHandFrame(&io,static_cast<int>(i),actual) ||
+            !MatchesRevolverFlourishFrame(actual,expected)) return false;
+    }
+    return true;
+}
+
+bool JavaPlayerBridge::ApplyRevolverFlourish(const int hand,
+    const RevolverFlourishVisualMap& map) noexcept {
+    auto& overlay = weapon_overlays_[hand];
+    bool active = false;
+    if (overlay.flourish_applied || !VerifyTrackedWeapon(hand,active) || !active) return false;
+    JavaPlayerPosition muzzle{}, direction{};
+    if (!TryGetWeaponBarrel(hand,muzzle,direction,nullptr,nullptr,nullptr,overlay.weapon)) return false;
+    if (map.identity) return true;
+    try { overlay.flourish_preimage.resize(overlay.targets.size()); }
+    catch (...) { return false; }
+    HandIoContext io{this,overlay.weapon,nullptr};
+    for (std::size_t i=0; i<overlay.targets.size(); ++i) {
+        auto& actual = overlay.flourish_preimage[i];
+        if (!ReadHandFrame(&io,static_cast<int>(i),actual) ||
+            !MatchesRevolverFlourishFrame(actual,overlay.targets[i])) return false;
+    }
+    // Keep the live pre-eye frames owned before the first attempted cosmetic write.
+    // The outer transaction still retains the original native preimage.
+    overlay.flourish_applied = true;
+    return WriteRevolverFlourishFrames(hand,&map) && VerifyRevolverFlourishFrames(hand,&map);
+}
+
+bool JavaPlayerBridge::VerifyRevolverFlourish(const int hand,
+    const RevolverFlourishVisualMap& map) noexcept {
+    if (map.identity) return true;
+    const auto& overlay = weapon_overlays_[hand];
+    JavaPlayerPosition muzzle{}, direction{};
+    return overlay.flourish_applied &&
+        TryGetWeaponBarrel(hand,muzzle,direction,nullptr,nullptr,nullptr,overlay.weapon) &&
+        VerifyRevolverFlourishFrames(hand,&map);
+}
+
+bool JavaPlayerBridge::RestoreRevolverFlourishes() noexcept {
+    bool restored = true;
+    for (int hand=0; hand<2; ++hand) {
+        auto& overlay = weapon_overlays_[hand];
+        if (!overlay.flourish_applied) continue;
+        if (WriteRevolverFlourishFrames(hand,nullptr) && VerifyRevolverFlourishFrames(hand,nullptr))
+            overlay.flourish_applied = false;
+        else restored = false;
+    }
+    return restored;
 }
 
 bool JavaPlayerBridge::CaptureTrackedWeapon(
@@ -7524,7 +7730,7 @@ bool JavaPlayerBridge::TryGetMeshElementByName(
         return false;
     }
     void* java_name = new_string(env, name);
-    if (!java_name || ClearException(env, error, "NewStringUTF(element name) failed")) {
+    if (ClearException(env, error, "NewStringUTF(element name) failed") || !java_name) {
         DeleteLocal(env, java_name);
         return false;
     }

@@ -130,8 +130,10 @@ HookRegistryOutcome HookRegistry::Install(
     }
 }
 
-HookRegistryOutcome HookRegistry::Restore(void** vtable) noexcept {
+HookRegistryOutcome HookRegistry::Restore(void** vtable,
+    std::span<HookSlotRestoreOutcome> receipts) noexcept {
     HookRegistryOutcome outcome{};
+    std::fill(receipts.begin(), receipts.end(), HookSlotRestoreOutcome{});
     if (!vtable) return outcome;
 
     try {
@@ -143,6 +145,7 @@ HookRegistryOutcome HookRegistry::Restore(void** vtable) noexcept {
         }
 
         bool incomplete = false;
+        std::size_t receipt_count = 0;
         for (auto slot = record_iterator->second.slots.rbegin();
              slot != record_iterator->second.slots.rend(); ++slot) {
             if (!slot->patch.owns_entry() && !slot->patch.protection_restore_pending()) continue;
@@ -153,10 +156,13 @@ HookRegistryOutcome HookRegistry::Restore(void** vtable) noexcept {
             // without accepting a foreign target or overlooking page protection.
             const bool already_original=restored.result==VtablePatchResult::Conflict&&
                 restored.observed_target==slot->original;
-            if ((restored.result != VtablePatchResult::Applied && !already_original) ||
-                !restored.protection_restored || slot->patch.owns_entry()) {
-                incomplete = true;
+            const bool complete = (restored.result == VtablePatchResult::Applied || already_original) &&
+                restored.protection_restored && !slot->patch.owns_entry();
+            if (receipt_count < receipts.size()) {
+                receipts[receipt_count++] = {true, slot->index, slot->original,
+                    slot->replacement, restored, complete};
             }
+            if (!complete) incomplete = true;
         }
         record_iterator->second.state = incomplete
             ? RecordState::Incomplete

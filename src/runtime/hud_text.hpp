@@ -83,6 +83,15 @@ struct BowDrawFeedback {
     float tension = 0.F; // Normalized physical draw progress, not native animation time.
 };
 
+// One verified stereo capture's cosmetic flourish event. Zero mask means absent.
+struct FlourishFeedback {
+    std::uint64_t event_sequence = 0;
+    std::uint64_t input_generation = 0;
+    std::uint64_t native_context = 0; // Capture-time gameplay feedback token.
+    std::array<std::uint64_t,2> owners{}; // Capture-time hand/weapon epochs.
+    std::uint8_t hand_mask = 0; // Bit 0 right, bit 1 left.
+};
+
 // Optional captured gesture hints. State: 0 available, 1 near hand, 2 unavailable.
 // Value-only presentation; these surfaces never grant selection or collision.
 enum class GestureGuideKind : std::uint8_t {
@@ -107,6 +116,7 @@ struct StereoHudTextOverlay {
     std::uint64_t feedback_context_token = 0;
     ReloadInsertionFeedback reload_feedback{};
     BowDrawFeedback bow_feedback{};
+    FlourishFeedback flourish_feedback{};
     bool reload_instruction = false; // Low-priority interaction text, bound to reload_feedback.owner_token.
     bool reload_result_notice = false; // Transaction feedback is independent of optional guides.
     std::uint64_t reload_instruction_until_ms = 0;

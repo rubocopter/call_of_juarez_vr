@@ -105,6 +105,126 @@ function Get-SubmissionFrameAges([string[]]$Lines) {
     return @{ new = $NewAges.ToArray(); repeated = $RepeatedAges.ToArray() }
 }
 
+function Get-CadenceIndex($Fields, [string]$Name) {
+    $Value = [uint64]0
+    if ($Fields[$Name] -cmatch '^[0-9]+$' -and [uint64]::TryParse($Fields[$Name], [ref]$Value) -and $Value -gt 0) {
+        return $Value
+    }
+    return $null
+}
+
+function Get-SampledCadence([string[]]$Lines, [string]$RunId, [string]$BuildId) {
+    # Submission indices are sampled, successful application submissions. A
+    # missing index is missing evidence, not an observed dropped display frame.
+    $Result = [ordered]@{
+        runtimeInterval = 'invalid'
+        nativeNewSamples = 0
+        nativeRepeatedSamples = 0
+        theaterSamples = 0
+        rejectedSamples = 0
+        unobservedSubmissionIndices = [decimal]0
+        sequenceRestarts = 0
+        duplicateSubmissionIndices = 0
+        identityDiscontinuities = 0
+        longestObservedRepeatStreak = 0
+        contiguousFreshPairIntervals = $null
+        compositorTiming = $null
+    }
+    $Start = -1
+    $End = $Lines.Count
+    $ExpectedStart = '^run_start: run_id=' + [regex]::Escape($RunId) +
+        ' build_manifest_id=' + [regex]::Escape($BuildId) + ' pid=[1-9][0-9]*$'
+    for ($i = 0; $i -lt $Lines.Count; $i++) {
+        if ($Lines[$i].StartsWith('run_start:')) {
+            if ($Start -ge 0 -or $End -ne $Lines.Count -or $Lines[$i] -cnotmatch $ExpectedStart) { return $Result }
+            $Start = $i
+        } elseif ($Lines[$i].StartsWith('run_end:')) {
+            if ($Start -lt 0 -or $End -ne $Lines.Count -or $Lines[$i] -cne "run_end: run_id=$RunId") { return $Result }
+            $End = $i
+        }
+    }
+    if ($Start -lt 0) { return $Result }
+    $Result.runtimeInterval = if ($End -eq $Lines.Count) { 'incomplete' } else { 'complete' }
+    $Intervals = [System.Collections.Generic.List[double]]::new()
+    $PreviousIndex = $null
+    $PreviousNative = $null
+    $PreviousFresh = $null
+    $RepeatStreak = 0
+    for ($i = $Start + 1; $i -lt $End; $i++) {
+        $Line = $Lines[$i]
+        if (-not $Line.StartsWith('native_stereo_presenter_timing:')) { continue }
+        $Fields = @{}
+        $WellFormed = $Line.StartsWith('native_stereo_presenter_timing: status=ok ')
+        if ($WellFormed) {
+            foreach ($Pair in $Line.Substring('native_stereo_presenter_timing: status=ok '.Length).Split(';')) {
+                $Parts = $Pair.Split('=', 2)
+                if ($Parts.Count -ne 2 -or $Fields.ContainsKey($Parts[0])) { $WellFormed = $false; break }
+                $Fields[$Parts[0]] = $Parts[1]
+            }
+        }
+        $Sequence = if ($WellFormed) { Get-CadenceIndex $Fields 'submit_sequence' } else { $null }
+        $Contiguous = $null -ne $Sequence -and $Sequence -gt 0 -and
+            $null -ne $PreviousIndex -and ([decimal]$Sequence - [decimal]$PreviousIndex) -eq 1
+        if ($null -ne $Sequence -and $Sequence -gt 0 -and $null -ne $PreviousIndex) {
+            $Delta = [decimal]$Sequence - [decimal]$PreviousIndex
+            if ($Delta -gt 1) { $Result.unobservedSubmissionIndices += $Delta - 1 }
+            elseif ($Delta -lt 0) { $Result.sequenceRestarts++ }
+            elseif ($Delta -eq 0) { $Result.duplicateSubmissionIndices++ }
+        }
+        $PreviousIndex = if ($null -ne $Sequence -and $Sequence -gt 0) { $Sequence } else { $null }
+        if (-not $Contiguous) {
+            $PreviousNative = $null
+            $PreviousFresh = $null
+            $RepeatStreak = 0
+        }
+        $Capture = Get-CadenceIndex $Fields 'capture_sequence'
+        $Pose = Get-CadenceIndex $Fields 'render_pose_sequence'
+        $Native = $Fields.presentation_mode -ceq 'native_stereo' -and
+            $Fields.pose_mode -ceq 'explicit_render_pose'
+        $Theater = $Fields.presentation_mode -ceq 'flat_theater' -and
+            $Fields.pose_mode -ceq 'flat_theater_anchor'
+        if (-not $WellFormed -or $null -eq $PreviousIndex -or
+            $null -eq $Capture -or $Capture -eq 0 -or $null -eq $Pose -or $Pose -eq 0 -or
+            $Fields.left_result -cne '0' -or $Fields.right_result -cne '0' -or
+            $Fields.content -cnotin @('new', 'repeated') -or (-not $Native -and -not $Theater)) {
+            $Result.rejectedSamples++
+            $PreviousNative = $null
+            $PreviousFresh = $null
+            $RepeatStreak = 0
+            continue
+        }
+        if ($Theater) {
+            $Result.theaterSamples++
+            $PreviousNative = $null
+            $PreviousFresh = $null
+            $RepeatStreak = 0
+            continue
+        }
+        $Repeated = $Fields.content -ceq 'repeated'
+        if ($Repeated) { $Result.nativeRepeatedSamples++ } else { $Result.nativeNewSamples++ }
+        if ($null -ne $PreviousNative) {
+            $SameSource = $Capture -eq $PreviousNative.capture -and $Pose -eq $PreviousNative.pose
+            $FreshSource = $Capture -gt $PreviousNative.capture -and $Pose -ge $PreviousNative.pose
+            if (($Repeated -and -not $SameSource) -or (-not $Repeated -and -not $FreshSource)) {
+                $Result.identityDiscontinuities++
+                $PreviousFresh = $null
+                $RepeatStreak = 0
+            }
+        }
+        if ($Repeated) {
+            $RepeatStreak++
+            $Result.longestObservedRepeatStreak = [Math]::Max($Result.longestObservedRepeatStreak, $RepeatStreak)
+        } else {
+            if ($null -ne $PreviousFresh) { $Intervals.Add([double]([decimal]$Sequence - [decimal]$PreviousFresh)) }
+            $PreviousFresh = $Sequence
+            $RepeatStreak = 0
+        }
+        $PreviousNative = @{ capture = $Capture; pose = $Pose }
+    }
+    $Result.contiguousFreshPairIntervals = Get-Stats ($Intervals.ToArray())
+    return $Result
+}
+
 function Get-VectorMagnitudes(
     [string[]]$Lines,
     [string]$LinePattern,
@@ -203,6 +323,7 @@ $Report = [ordered]@{
         configuredRefreshHz = @(Get-NumericValues $Lines '^openvr_display_timing:' 'refresh_hz' | Select-Object -Unique)
         producerTargetHz = @(Get-NumericValues $Lines '^native_stereo_render_pacing:' 'target_hz' | Select-Object -Unique)
     }
+    sampledCadence = Get-SampledCadence $Lines $RunId ([string]$Provenance.BuildManifestId)
     metricsMs = [ordered]@{
         renderPacing = Get-Stats (Get-NumericValues $Lines '^native_stereo_render_pacing_timing:' 'pacing_wait_ms')
         gpuCopyQueue = Get-Stats (Get-NumericValues $Lines "^native_stereo_capture_timing: status=ok" "gpu_copy_queue_ms")
@@ -296,6 +417,13 @@ $OutputPath = [System.IO.Path]::GetFullPath($OutputPath)
     [System.Text.UTF8Encoding]::new($false))
 
 Write-Host "Native-stereo performance/state summary: $OutputPath"
+$Cadence = $Report.sampledCadence
+Write-Host ("Sampled cadence ({0}): native new={1}, repeated={2}, theater={3}, rejected={4}, unobserved indices={5}" -f `
+    $Cadence.runtimeInterval, $Cadence.nativeNewSamples, $Cadence.nativeRepeatedSamples, `
+    $Cadence.theaterSamples, $Cadence.rejectedSamples, $Cadence.unobservedSubmissionIndices)
+Write-Host ("Sampled cadence boundaries: restarts={0}, duplicates={1}, source discontinuities={2}, longest observed repeat streak={3}; compositor timing unavailable" -f `
+    $Cadence.sequenceRestarts, $Cadence.duplicateSubmissionIndices, `
+    $Cadence.identityDiscontinuities, $Cadence.longestObservedRepeatStreak)
 if ($Report.displayTiming.configuredRefreshHz.Count -gt 0) {
     Write-Host "Configured HMD refresh observed: $($Report.displayTiming.configuredRefreshHz -join ', ') Hz"
     Write-Host "Producer cadence target: $($Report.displayTiming.producerTargetHz -join ', ') Hz"

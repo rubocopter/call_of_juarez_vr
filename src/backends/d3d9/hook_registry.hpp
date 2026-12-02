@@ -38,6 +38,15 @@ struct HookSlotStatus {
     bool owned = false;
 };
 
+struct HookSlotRestoreOutcome {
+    bool attempted = false;
+    std::size_t index = 0;
+    void* original = nullptr;
+    void* replacement = nullptr;
+    VtablePatchOutcome patch{};
+    bool complete = false;
+};
+
 class HookRegistry {
 public:
     explicit HookRegistry(
@@ -50,7 +59,10 @@ public:
         void** vtable,
         std::span<const HookSlotRequest> requests) noexcept;
     [[nodiscard]] HookRegistryOutcome Reacquire(void** vtable) noexcept;
-    [[nodiscard]] HookRegistryOutcome Restore(void** vtable) noexcept;
+    // Optional bounded receipts, in restoration order. A short buffer never
+    // limits restoration itself; unused entries are cleared on every call.
+    [[nodiscard]] HookRegistryOutcome Restore(void** vtable,
+        std::span<HookSlotRestoreOutcome> receipts = {}) noexcept;
 
     [[nodiscard]] void* OriginalTarget(void** vtable, std::size_t index) const noexcept;
     [[nodiscard]] std::vector<HookSlotStatus> Inspect(void** vtable) const noexcept;

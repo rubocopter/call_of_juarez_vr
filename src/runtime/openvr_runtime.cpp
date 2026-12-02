@@ -78,6 +78,7 @@ struct OpenVrRuntime::Impl {
     std::array<vr::VRInputValueHandle_t, 2> hand_haptic_sources{};
     UiHapticOutputGate haptic_output;
     std::array<vr::VRActionHandle_t, 30> gameplay_actions{};
+    std::array<vr::VRActionHandle_t, 2> flourish_touch_actions{};
     OpenVrDigitalActionEdge recenter_edge{};
     OpenVrDigitalActionEdge ui_select_left_edge{};
     OpenVrDigitalActionEdge ui_select_right_edge{};
@@ -417,6 +418,7 @@ void OpenVrRuntime::Shutdown() noexcept {
     impl_->hand_haptic_sources.fill(vr::k_ulInvalidInputValueHandle);
     impl_->haptic_output = {};
     impl_->gameplay_actions.fill(vr::k_ulInvalidActionHandle);
+    impl_->flourish_touch_actions.fill(vr::k_ulInvalidActionHandle);
     impl_->recenter_edge.Reset();
     impl_->ui_select_left_edge.Reset();
     impl_->ui_select_right_edge.Reset();
@@ -674,6 +676,7 @@ bool OpenVrRuntime::InitializeGlobalActions(
         impl_->hand_haptic_sources.fill(vr::k_ulInvalidInputValueHandle);
         impl_->haptic_output = {};
         impl_->gameplay_actions.fill(vr::k_ulInvalidActionHandle);
+        impl_->flourish_touch_actions.fill(vr::k_ulInvalidActionHandle);
         impl_->recenter_edge.Reset();
         impl_->ui_select_left_edge.Reset();
         impl_->ui_select_right_edge.Reset();
@@ -881,6 +884,14 @@ bool OpenVrRuntime::InitializeGlobalActions(
         impl_->right_hand_aim_pose_action = right_hand_aim_pose_action;
         impl_->hand_skeleton_actions = hand_skeleton_actions;
         impl_->gameplay_actions = gameplay_actions;
+        constexpr std::array<const char*,2> flourish_touch_names{
+            "/actions/gameplay/in/flourish_touch_right", "/actions/gameplay/in/flourish_touch_left"};
+        for (std::size_t hand=0; hand<flourish_touch_names.size(); ++hand) {
+            auto handle = vr::k_ulInvalidActionHandle;
+            if (input->GetActionHandle(flourish_touch_names[hand],&handle) != vr::VRInputError_None)
+                handle = vr::k_ulInvalidActionHandle;
+            impl_->flourish_touch_actions[hand] = handle;
+        }
         impl_->InvalidatePrompts();
         // Optional per-hand vibration outputs, matching pinned SDK samples.
         // Resolution failure affects only feedback, after required input setup.
@@ -1234,6 +1245,14 @@ bool OpenVrRuntime::PollActions(
             !read_digital(29, gameplay_actions.weapon_radial)) {
             gameplay_actions = {};
             return FailNoThrow(impl_.get(), "OpenVR gameplay action read failed");
+        }
+        for (std::size_t hand=0; hand<impl_->flourish_touch_actions.size(); ++hand) {
+            const auto handle = impl_->flourish_touch_actions[hand];
+            if (handle == vr::k_ulInvalidActionHandle) continue;
+            vr::InputDigitalActionData_t data{};
+            if (impl_->input->GetDigitalActionData(handle,&data,sizeof(data),vr::k_ulInvalidInputValueHandle)
+                    == vr::VRInputError_None && data.bActive)
+                gameplay_actions.flourish_touch[hand] = data.bState;
         }
         gameplay_actions.active = true;
         impl_->RefreshPrompts();

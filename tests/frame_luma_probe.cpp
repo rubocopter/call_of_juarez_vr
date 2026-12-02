@@ -41,6 +41,22 @@ void CheckOutputRoute() {
     Check(row.frame == 1 && row.pose == 101 && row.context == context &&
           row.eyes[0].wrapper_complete && row.eyes[1].wrapper_complete &&
           row.submit == Result::accepted && !row.natural_complete, "accepted output route");
+    witness.RememberPresented(row, 110);
+    Check(!witness.TakePresented(124, 4, 1, 101) &&
+          !witness.TakePresented(123, 5, 1, 101) &&
+          !witness.TakePresented(123, 4, 2, 101) &&
+          !witness.TakePresented(123, 4, 1, 102) &&
+          witness.TakePresented(123, 4, 1, 101) == 110 &&
+          !witness.TakePresented(123, 4, 1, 101),
+          "only one publication of the exact captured frame can take the diagnostic tag");
+    witness.RememberPresented(row, 110);
+    witness.Reset();
+    Check(!witness.TakePresented(123, 4, 1, 101), "reset retained a Present tag");
+    witness.RememberPresented(row, 110);
+    witness.RememberPresented(row, 111);
+    Check(!witness.TakePresented(123, 4, 1, 101) &&
+          !witness.TakePresented(123, 4, 1, 101),
+          "ambiguous Present tags must retire without publication");
 
     left(2);
     witness.Capture(7, 2, 0, Result::rejected);
@@ -49,6 +65,8 @@ void CheckOutputRoute() {
     Check(row.frame == 2 && row.eyes[0].capture == Result::rejected &&
           !row.eyes[1].wrapper_seen && row.submit == Result::unobserved &&
           row.natural_complete, "left capture rejection with observed natural completion");
+    witness.RememberPresented(row, 111);
+    Check(!witness.TakePresented(123, 4, 2, 102), "rejected producer admitted a presenter tag");
     Check(!witness.Present(context).frame, "attempt must be consumed by the first Present");
 
     left(3);
@@ -306,12 +324,20 @@ int main(int argc, char** argv) {
     }
     Check(!probe.Queue(device.Get(), source.Get(), 4, 7, 104) && probe.queued == initial_queued + 3 &&
           probe.dropped == initial_dropped + 1 && !probe.unavailable, "three-slot saturation must drop");
+    const FrameLumaOutputContext route_context{reinterpret_cast<std::uintptr_t>(device.Get()), 7, 1};
+    probe.MarkOutputRoute({route_context.device, 8, 1}, 1, 101, 50);
+    probe.MarkOutputRoute({route_context.device + 1, 7, 1}, 1, 101, 50);
+    probe.MarkOutputRoute(route_context, 1, 102, 50);
+    probe.MarkOutputRoute(route_context, 4, 104, 50);
+    probe.MarkOutputRoute(route_context, 2, 102, 51);
     const auto before = Pixels(device.Get(), source.Get());
     Hr(device->Present(nullptr, nullptr, nullptr, nullptr), "natural frame Present");
     std::uint64_t previous_time = 0;
     for (std::uint64_t i = 0; i < 3; ++i) {
         const auto sample = Await(probe, device.Get());
         Identity(sample, device.Get(), source.Get(), 64, D3DFMT_A8R8G8B8, i + 1, 7);
+        Check(sample.route_present_sequence == (i == 1 ? 51 : 0),
+              "the Present tag must stay with the exact pending readback");
         Check(sample.timestamp_ns >= previous_time, "timestamps regressed");
         previous_time = sample.timestamp_ns;
         Check(Near(sample.mean_rgb, i == 1 ? 255 : 0) &&
@@ -346,10 +372,11 @@ int main(int argc, char** argv) {
 
     // Generation/source changes retire pending samples without publishing them.
     Check(probe.Queue(device.Get(), source.Get(), 20, 7, 120), "queue old generation");
+    probe.MarkOutputRoute(route_context, 20, 120, 52);
     Check(probe.Queue(device.Get(), source.Get(), 21, 8, 121), "queue new generation");
     Hr(device->Present(nullptr, nullptr, nullptr, nullptr), "present generation change");
     sample = Await(probe, device.Get()); Identity(sample, device.Get(), source.Get(), 64, D3DFMT_A8R8G8B8, 21, 8);
-    Check(!probe.Poll(untouched), "stale generation result survived");
+    Check(!sample.route_present_sequence && !probe.Poll(untouched), "stale generation result survived");
     auto resized = Target(device.Get(), 96, D3DFMT_X8R8G8B8);
     Hr(device->ColorFill(resized.Get(), nullptr, 0xffffffff), "fill resized XRGB");
     Check(probe.Queue(device.Get(), source.Get(), 22, 8, 122), "queue old source");

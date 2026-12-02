@@ -43,7 +43,8 @@ struct FactoryHookCallbacks {
 
 [[nodiscard]] bool FactoryVtableHookActive(IDirect3D9* factory) noexcept;
 
-[[nodiscard]] bool RestoreFactoryVtableHook(IDirect3D9* factory) noexcept;
+[[nodiscard]] bool RestoreFactoryVtableHook(IDirect3D9* factory,
+    std::span<HookSlotRestoreOutcome> receipts = {}) noexcept;
 
 [[nodiscard]] HookDiagnostics InspectAllFactoryVtableHooks() noexcept;
 

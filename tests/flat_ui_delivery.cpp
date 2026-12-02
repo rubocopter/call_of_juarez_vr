@@ -59,6 +59,7 @@ public:
     FORWARD_PRESENTER(PublishReloadFeedbackOwner)
     FORWARD_PRESENTER(PublishTutorialOwner)
     FORWARD_PRESENTER(PublishBowFeedbackOwner)
+    FORWARD_PRESENTER(PublishFlourishFeedbackOwners)
     FORWARD_PRESENTER(PublishSettingsContext)
     FORWARD_PRESENTER(Publish)
     FORWARD_PRESENTER(EyeViews)

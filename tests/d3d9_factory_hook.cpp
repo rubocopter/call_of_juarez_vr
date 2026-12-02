@@ -166,7 +166,10 @@ int main() {
         return Fail("device generation/swapchain identity did not advance deterministically");
     }
 
-    if (!cojvr::backends::d3d9::RestoreFactoryVtableHook(factory) ||
+    cojvr::backends::d3d9::HookSlotRestoreOutcome receipt{};
+    if (!cojvr::backends::d3d9::RestoreFactoryVtableHook(factory, std::span(&receipt, 1)) ||
+        !receipt.attempted || receipt.index != 16 || !receipt.complete ||
+        !receipt.patch.modified || !receipt.patch.protection_restored ||
         cojvr::backends::d3d9::FactoryVtableHookActive(factory)) {
         second_device->Release();
         recovered_factory->Release();

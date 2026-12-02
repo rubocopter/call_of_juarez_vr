@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <array>
+#include <optional>
 
 namespace cojvr::runtime {
 
@@ -88,6 +89,7 @@ struct GameplayInputState {
     bool move_available = true;
     bool turn_available = true;
     bool radial_available = true;
+    std::array<std::optional<bool>,2> flourish_touch{}; // Optional button contact, right then left.
     // Availability of the global gesture source behind generated Objectives.
     bool objectives_event_available = true;
     std::uint64_t input_context_generation = 0;

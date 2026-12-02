@@ -6,6 +6,7 @@
 #include <d3d9.h>
 #include <windows.h>
 
+#include <array>
 #include <cstring>
 #include <iostream>
 
@@ -163,7 +164,16 @@ int main() {
     const auto factory_status = cojvr::backends::d3d9::InspectAllFactoryVtableHooks();
     const bool swapchain_restored = cojvr::backends::d3d9::RestoreAllSwapChainVtableHooks();
     const bool device_restored = cojvr::backends::d3d9::RestoreAllDeviceVtableHooks();
-    const bool factory_restored = cojvr::backends::d3d9::RestoreFactoryVtableHook(factory);
+    std::array<cojvr::backends::d3d9::HookSlotRestoreOutcome, 4> factory_receipts{};
+    const bool factory_restored = cojvr::backends::d3d9::RestoreFactoryVtableHook(factory, factory_receipts);
+    const std::array<std::size_t, 4> expected_indices{16, 2, 1, 0};
+    bool factory_receipts_complete = true;
+    for (std::size_t i = 0; i < factory_receipts.size(); ++i) {
+        const auto& receipt = factory_receipts[i];
+        factory_receipts_complete = factory_receipts_complete && receipt.attempted &&
+            receipt.index == expected_indices[i] && receipt.complete &&
+            receipt.patch.protection_restored && !receipt.patch.owns_entry;
+    }
     const bool restored = swapchain_restored && device_restored && factory_restored;
     if (!restored) {
         const auto report = [](const auto& diagnostics) {
@@ -186,6 +196,7 @@ int main() {
     DestroyWindow(window);
     if (!saw_traces) return Fail("startup COM/device/swapchain trace missed an exercised operation");
     if (!restored) return Fail("startup COM/device/swapchain trace did not restore cleanly");
+    if (!factory_receipts_complete) return Fail("startup factory cleanup did not report all four slot outcomes");
     std::cout << "D3D9Ex startup COM identity and trace hooks passed\n";
     return 0;
 }

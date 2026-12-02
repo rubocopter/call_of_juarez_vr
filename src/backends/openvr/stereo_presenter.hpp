@@ -119,6 +119,7 @@ public:
     void PublishReloadFeedbackOwner(std::uint64_t token) noexcept;
     void PublishTutorialOwner(std::uint64_t token) noexcept;
     void PublishBowFeedbackOwner(std::uint64_t token) noexcept;
+    void PublishFlourishFeedbackOwners(std::array<std::uint64_t,2> owners) noexcept;
     // Game-owner values only; independent from gameplay feedback and JNI.
     void PublishSettingsContext(std::uint64_t token, bool available = true) noexcept;
 

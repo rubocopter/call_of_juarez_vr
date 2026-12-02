@@ -317,7 +317,7 @@ void ResetFrameLumaProbes() noexcept {
     {std::lock_guard lock(g_stereo.hdr_alpha_mutex);g_stereo.hdr_alpha_probe.Reset();}
     std::lock_guard lock(g_stereo.luma_mutex);
     ++g_stereo.luma_reset_epoch;
-    g_stereo.luma_output.Discard();
+    g_stereo.luma_output.Reset();
     for (auto& channel : g_stereo.luma_channels) {
         channel.probe.Reset();
         channel.have_previous = false;
@@ -341,6 +341,8 @@ void LogLumaSample(std::size_t stream, const cojvr::backends::d3d9::FrameLumaSam
          << ";mean_r=" << sample.mean_r << ";mean_g=" << sample.mean_g << ";mean_b=" << sample.mean_b
          << ";white_fraction=" << sample.white_fraction
          << ";queue_ms=" << sample.queue_ms << ";readback_ms=" << sample.readback_ms;
+    if (sample.route_present_sequence)
+        line << ";route_present_sequence=" << sample.route_present_sequence;
     LogLine(line.str());
 }
 
@@ -447,7 +449,7 @@ void PollFrameLumaProbes() noexcept {
                 LogLumaSample(stream, channel.previous);
                 channel.logged_time_ns = channel.previous.timestamp_ns;
             }
-            if (!same || changed || channel.observations % 90 == 0) {
+            if (sample.route_present_sequence || !same || changed || channel.observations % 90 == 0) {
                 LogLumaSample(stream, sample);
                 channel.logged_time_ns = sample.timestamp_ns;
             }
@@ -458,15 +460,20 @@ void PollFrameLumaProbes() noexcept {
 }
 
 void QueueFrameLumaProbe(IDirect3DDevice9* device, IDirect3DSurface9* source,
-                         std::size_t stream, std::uint64_t sequence) noexcept {
+                         std::size_t stream, std::uint64_t sequence,
+                         const cojvr::backends::d3d9::FrameLumaOutputRoute* output_route = nullptr,
+                         std::uint64_t route_reset_epoch = 0) noexcept {
     if (!g_stereo.luma_enabled || !device || !source || !sequence ||
         g_finalization_started.load(std::memory_order_acquire)) return;
     try {
         std::lock_guard lock(g_stereo.luma_mutex);
         auto& channel = g_stereo.luma_channels[stream];
         if (channel.disabled) return;
-        if (!channel.probe.Queue(device, source, sequence, g_stereo.device_generation.load(),
-                g_stereo.luma_pose_sequence.load()) && FAILED(channel.probe.last_result)) {
+        if (channel.probe.Queue(device, source, sequence, g_stereo.device_generation.load(),
+                g_stereo.luma_pose_sequence.load())) {
+            if (output_route && output_route->frame && route_reset_epoch == g_stereo.luma_reset_epoch)
+                channel.probe.MarkOutputRoute(output_route->context, sequence, output_route->pose, sequence);
+        } else if (FAILED(channel.probe.last_result)) {
             // Unavailable diagnostic is never a capture/gameplay failure or retry loop.
             channel.disabled = true;
             std::ostringstream line;
@@ -2011,6 +2018,13 @@ bool PublishCapturedFrame(
             }
         }
         frame.presentation_mode = presentation_mode;
+        frame.diagnostic_present_sequence = 0;
+        if (state.luma_enabled &&
+            presentation_mode == cojvr::backends::d3d9::FramePresentationMode::native_stereo) {
+            std::lock_guard lock(state.luma_mutex);
+            frame.diagnostic_present_sequence = state.luma_output.TakePresented(
+                frame.device_id, frame.generation, frame.capture_sequence, frame.render_pose_sequence);
+        }
         frame.transport_sequence =
             state.transport_sequence.fetch_add(1, std::memory_order_acq_rel) + 1;
         const std::uint64_t capture_sequence = frame.capture_sequence;
@@ -2498,11 +2512,9 @@ void LogLumaOutputRoute(const HRESULT result) noexcept {
     g_luma_present_route = {};
     if (!row.frame) return;
     try {
-        {
-            std::lock_guard lock(g_stereo.luma_mutex);
-            if (g_luma_present_reset_epoch != g_stereo.luma_reset_epoch ||
-                row.context.generation != g_stereo.device_generation.load()) return;
-        }
+        std::lock_guard lock(g_stereo.luma_mutex);
+        if (g_luma_present_reset_epoch != g_stereo.luma_reset_epoch ||
+            row.context.generation != g_stereo.device_generation.load()) return;
         const auto wrapper = [](const auto& eye) {
             return eye.wrapper_complete ? "complete" : eye.wrapper_seen ? "incomplete" : "unobserved";
         };
@@ -2520,10 +2532,12 @@ void LogLumaOutputRoute(const HRESULT result) noexcept {
              << ";submit_callback=" << LumaOutputResultName(row.submit)
              << ";primary_backbuffer=" << g_luma_present_backbuffer
              << ";present_hr=0x" << std::hex << static_cast<unsigned long>(result)
-             << ";coverage=observed_wrapper_and_present_callbacks";
+             << ";coverage=observed_wrapper_and_present_callbacks"
+             << ";sample_link=present_sequence";
         if (const char* reason = LumaSubmitRejectionName(row.submit_rejection))
             line << ";submit_rejection=" << reason;
         LogLine(line.str());
+        g_stereo.luma_output.RememberPresented(row, g_device_present_sequence);
     } catch (...) {}
 }
 
@@ -2537,6 +2551,14 @@ void BeforeDevicePresent(IDirect3DDevice9* device) noexcept {
             g_luma_present_route = g_stereo.luma_output.Present({
                 reinterpret_cast<std::uintptr_t>(device), g_stereo.device_generation.load(),
                 GetCurrentThreadId()});
+            const auto& route = g_luma_present_route;
+            if (route.frame) {
+                for (std::size_t eye = 0; eye < route.eyes.size(); ++eye) {
+                    if (route.eyes[eye].wrapper_complete)
+                        g_stereo.luma_channels[eye].probe.MarkOutputRoute(
+                            route.context, route.frame, route.pose, g_device_present_sequence);
+                }
+            }
             g_luma_present_backbuffer = 0;
             g_luma_present_reset_epoch = g_stereo.luma_reset_epoch;
         }
@@ -2562,7 +2584,8 @@ void BeforeDevicePresent(IDirect3DDevice9* device) noexcept {
                 if (g_luma_present_route.frame &&
                     g_luma_present_route.context.generation == g_stereo.device_generation.load())
                     g_luma_present_backbuffer = reinterpret_cast<std::uintptr_t>(backbuffer.Get());
-                QueueFrameLumaProbe(device, backbuffer.Get(), 2, g_device_present_sequence);
+                QueueFrameLumaProbe(device, backbuffer.Get(), 2, g_device_present_sequence,
+                                    &g_luma_present_route, g_luma_present_reset_epoch);
             }
         }
     }
@@ -3386,6 +3409,11 @@ void PublishBowFeedbackOwner(void* context, std::uint64_t token) noexcept {
     if (state) state->presenter.PublishBowFeedbackOwner(token);
 }
 
+void PublishFlourishFeedbackOwners(void* context, std::array<std::uint64_t,2> owners) noexcept {
+    auto* state = static_cast<NativeStereoState*>(context);
+    if (state) state->presenter.PublishFlourishFeedbackOwners(owners);
+}
+
 void ObserveReloadDepth(void* context,cojvr::runtime::Eye eye,std::uint64_t frame_sequence) noexcept {
     auto* state=static_cast<NativeStereoState*>(context);
     if(!state)return;
@@ -3643,8 +3671,35 @@ void Finalize() noexcept {
     LogLine(std::string("native_stereo_swapchain_hook: status=") +
         (swapchain_restored ? "restored" : "incomplete"));
     if (g_stereo.factory) {
+        std::array<cojvr::backends::d3d9::HookSlotRestoreOutcome, 4> receipts{};
         const bool restored =
-            cojvr::backends::d3d9::RestoreFactoryVtableHook(g_stereo.factory);
+            cojvr::backends::d3d9::RestoreFactoryVtableHook(g_stereo.factory, receipts);
+        for (const auto& receipt : receipts) {
+            if (!receipt.attempted) continue;
+            try {
+                using Result = cojvr::backends::d3d9::VtablePatchResult;
+                const char* result = "invalid_argument";
+                switch (receipt.patch.result) {
+                case Result::NoModification: result = "no_modification"; break;
+                case Result::Applied: result = "applied"; break;
+                case Result::ProtectionFailure: result = "protection_failure"; break;
+                case Result::Conflict: result = "conflict"; break;
+                case Result::RollbackIncomplete: result = "rollback_incomplete"; break;
+                case Result::InvalidArgument: break;
+                }
+                std::ostringstream line;
+                line << "native_stereo_factory_restore_slot: index=" << receipt.index
+                     << ";result=" << result
+                     << ";complete=" << std::boolalpha << receipt.complete
+                     << ";modified=" << receipt.patch.modified
+                     << ";owns_entry=" << receipt.patch.owns_entry
+                     << ";protection_restored=" << receipt.patch.protection_restored
+                     << ";original=0x" << std::hex << reinterpret_cast<std::uintptr_t>(receipt.original)
+                     << ";replacement=0x" << reinterpret_cast<std::uintptr_t>(receipt.replacement)
+                     << ";observed=0x" << reinterpret_cast<std::uintptr_t>(receipt.patch.observed_target);
+                LogLine(line.str());
+            } catch (...) {}
+        }
         LogLine(std::string("native_stereo_factory_hook: status=") +
             (restored ? "restored" : "incomplete"));
     }
@@ -3889,6 +3944,7 @@ void EnsureStarted() noexcept {
                 stereo_callbacks.publish_reload_feedback_owner = &PublishReloadFeedbackOwner;
                 stereo_callbacks.publish_tutorial_owner = &PublishTutorialOwner;
                 stereo_callbacks.publish_bow_feedback_owner = &PublishBowFeedbackOwner;
+                stereo_callbacks.publish_flourish_feedback_owners = &PublishFlourishFeedbackOwners;
                 stereo_callbacks.observe_reload_depth = &ObserveReloadDepth;
                 g_stereo.render_work_enabled = !g_resource_probe_enabled.load() &&
                     !g_sampled_depth_enabled.load() && !g_stereo.fixed_outputs.enabled;

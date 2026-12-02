@@ -94,8 +94,10 @@ struct CameraProbeCommand {
     bool manual_reload_installed = false; // Explicit exact archive variant; default off.
     bool schofield_motion = false; // Local candidate, enabled by the staging workflow.
     bool dynamite_motion = false;
+    bool revolver_flourish = false; // Opt-in render-only revolver animation.
     bool winchester_receiver = false;
     std::string movement_trace_phase = "off";
+    std::string physical_walk_profile_path; // Explicit local-only gait experiment.
     bool vr_gameplay_input_enabled = true;
     bool capture_readback_enabled = true;
     bool second_eye_render_enabled = true;
@@ -395,6 +397,7 @@ struct CameraStereoRuntimeCallbacks {
     void (*publish_tutorial_owner)(void* context, std::uint64_t token) noexcept = nullptr;
     // Independent bow-owner epoch; weapon replacement invalidates queued draw feedback.
     void (*publish_bow_feedback_owner)(void* context, std::uint64_t token) noexcept = nullptr;
+    void (*publish_flourish_feedback_owners)(void* context, std::array<std::uint64_t,2> owners) noexcept = nullptr;
     // Read-only renderer observation. No depth buffer ownership/admission.
     void (*observe_reload_depth)(void* context,runtime::Eye eye,std::uint64_t frame_sequence) noexcept = nullptr;
     // Diagnostic scope around the exact full wrapper only; no capture or fallback replay.

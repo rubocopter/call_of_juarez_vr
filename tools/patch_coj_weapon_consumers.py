@@ -1043,7 +1043,8 @@ def patch_archive(source: Path, output: Path, reload_wait_probe=False, manual_re
         from coj_loading_ui import patch_loading_ui
         patched['GameUILoading.class']=patch_loading_ui(original.read('GameUILoading.class'))
         from coj_scoped_rifle import patch_scope_camera
-        patched['FPPCamera.class']=patch_scope_camera(original.read('FPPCamera.class'))
+        patched['FPPCamera.class']=patch_scope_camera(
+            original.read('FPPCamera.class'), stationary_comfort=True)
         from coj_fx_definitions import patch_fx_definitions
         patched['FXEmitter.class']=patch_fx_definitions(original.read('FXEmitter.class'))
         patched['FireEmitterCore.class']=patch_fx_definitions(original.read('FireEmitterCore.class'))

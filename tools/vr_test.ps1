@@ -25,6 +25,7 @@ param(
     [switch]$TemporalSequence,
     [switch]$HeadTrackedAudio,
     [switch]$FrameLumaProbe,
+    [switch]$PhysicalWalkPose,
     [string]$NeuralHostPath = '',
     [string]$NeuralRuntimeDirectory = '',
     [switch]$MenuPresentationCheck,
@@ -38,10 +39,14 @@ param(
     [object]$ResolutionHeight = 0,
     [switch]$ExperimentalResolutionProfile,
     [switch]$UseSavedResolutionProfile,
-    [string]$ResolutionSettingsPath = ''
+    [string]$ResolutionSettingsPath = '',
+    [switch]$RevolverFlourish
 )
 
 $ErrorActionPreference = "Stop"
+if ($RevolverFlourish -and ($Action -ne 'prepare' -or $StartupOnly -or -not $BodyIkAtStart)) {
+    throw 'RevolverFlourish requires native stereo prepare with BodyIkAtStart.'
+}
 if ($TemporalSequence) {
     if ($Action -ne 'prepare') { throw 'TemporalSequence is a startup option for prepare.' }
     $SampledSceneDepth = [switch]$true
@@ -66,6 +71,16 @@ if ($NeuralHostPath.Length -ne 0 -or $NeuralRuntimeDirectory.Length -ne 0) {
 }
 
 $RepositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
+if ($PhysicalWalkPose -and ($Action -ne 'prepare' -or -not $BodyIkAtStart -or
+    $StartupOnly -or $TransportOnly -or $FrameLumaProbe -or $MenuPresentationCheck -or
+    $IndependentEyeResolution -ne 'off')) {
+    throw 'PhysicalWalkPose requires ordinary native stereo prepare with BodyIkAtStart.'
+}
+$PhysicalWalkProfile = Join-Path $RepositoryRoot 'work/physical-walk-local-v1.bin'
+$PhysicalWalkTests = '^(vr_math|ui_cursor_jni|flat_menu_composition|frame_mailbox|player_mesh_split|body_adapter|camera_probe|independent_hand|vr_video_profile|native_resolution_analysis|render_resource_analysis|movement_diagnostic_tools|lower_body_profiles|lower_body_render_analysis|body_restore_pelvis|body_restore_arm|body_lower_render_probe|body_lower_restore|body_physical_walk_phase|body_physical_walk_pose|mounted_body_yaw|mounted_player_reference|mounted_trace_entry|revolver_flourish)$'
+if ($PhysicalWalkPose -and -not (Test-Path -LiteralPath $PhysicalWalkProfile -PathType Leaf)) {
+    throw "Missing local physical walk profile: $PhysicalWalkProfile"
+}
 $LocalStateDirectory = Join-Path $RepositoryRoot "work"
 $LocalConfigPath = Join-Path $LocalStateDirectory "vr-test.json"
 $VideoProfileStatePath = Join-Path $LocalStateDirectory "vr-video-profile.json"
@@ -347,7 +362,11 @@ switch ($Action) {
         Push-Location $RepositoryRoot
         try {
             Invoke-Checked { cmake --preset win32-debug } "Win32 configure failed."
-            if ($MenuPresentationCheck -or $FrameLumaProbe) {
+            if ($PhysicalWalkPose) {
+                Invoke-Checked { cmake --build --preset release --target cojvr_d3d9_native_stereo_proxy cojvr_vr_math_test cojvr_ui_cursor_jni_test cojvr_flat_menu_composition_test cojvr_frame_mailbox_test cojvr_body_adapter_test cojvr_camera_probe_test cojvr_independent_hand_test cojvr_body_restore_ownership_test cojvr_revolver_flourish_test } "Physical walk candidate build failed."
+                Invoke-Checked { ctest --preset release -R $PhysicalWalkTests } "Physical walk host tests failed."
+                Invoke-Checked { & (Join-Path $RepositoryRoot 'build/win32-debug/Release/cojvr_body_restore_ownership_test.exe') physical_walk_pose $PhysicalWalkProfile } "Local physical walk profile verification failed."
+            } elseif ($MenuPresentationCheck -or $FrameLumaProbe) {
                 Invoke-Checked { cmake --build --preset release --target cojvr_d3d9_native_stereo_proxy cojvr_vr_math_test cojvr_ui_cursor_jni_test cojvr_flat_menu_composition_test cojvr_frame_mailbox_test cojvr_body_adapter_test cojvr_camera_probe_test cojvr_independent_hand_test } "Focused candidate build failed."
                 Invoke-Checked { ctest --preset release -R '^(vr_math|ui_cursor_jni|flat_menu_composition|frame_mailbox|player_mesh_split|body_adapter|camera_probe|independent_hand|vr_video_profile|native_resolution_analysis|render_resource_analysis)$' } "Focused host tests failed."
                 if ($FrameLumaProbe) {
@@ -405,7 +424,7 @@ switch ($Action) {
                 -LargeAddressAware:$LargeAddressAware `
                 -ExperimentalGog:$ExperimentalGog `
                 -ReloadWaitProbe:$ReloadWaitProbe -ManualReload:$ManualReload -SchofieldMotion:$SchofieldMotion -WinchesterReceiver:$WinchesterReceiver -RenderResourceProbe:$RenderResourceProbe -FrameLumaProbe:$FrameLumaProbe -SampledSceneDepth:$SampledSceneDepth -TemporalSequence:$TemporalSequence `
-                -DynamiteMotion:$DynamiteMotion `
+                -DynamiteMotion:$DynamiteMotion -RevolverFlourish:$RevolverFlourish `
                 -IndependentEyeResolution $IndependentEyeResolution `
                 -NeuralHostPath $NeuralHostPath -NeuralRuntimeDirectory $NeuralRuntimeDirectory
             if ($LASTEXITCODE -ne 0) { throw "Native-stereo staging failed." }
@@ -418,6 +437,17 @@ switch ($Action) {
                 & (Join-Path $PSScriptRoot "set_hmd_camera_control.ps1") `
                     -GameDirectory $ResolvedGameDirectory `
                     -Mode body-enable
+            }
+
+            if ($PhysicalWalkPose) {
+                & (Join-Path $PSScriptRoot 'set_movement_diagnostic.ps1') `
+                    -GameDirectory $ResolvedGameDirectory -Mode vr-physical-walk-pose `
+                    -PhysicalWalkProfile $PhysicalWalkProfile
+                $WalkRun = Get-Content -LiteralPath $CurrentRunPath -Raw | ConvertFrom-Json
+                $WalkRun.validation | Add-Member -NotePropertyName operatorScope -NotePropertyValue 'physical_walk_pose' -Force
+                $WalkRun.validation | Add-Member -NotePropertyName hostTestScope -NotePropertyValue $PhysicalWalkTests -Force
+                $WalkRun.validation | Add-Member -NotePropertyName physicalWalkProfileSha256 -NotePropertyValue (Get-FileHash -LiteralPath $PhysicalWalkProfile -Algorithm SHA256).Hash -Force
+                [System.IO.File]::WriteAllText($CurrentRunPath, ($WalkRun | ConvertTo-Json -Depth 10) + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
             }
 
             $VideoProfile = $null
@@ -490,6 +520,10 @@ switch ($Action) {
             Write-Host 'Pixel sampling/readback perturbs timing; this run diagnoses content, not performance acceptance.'
             break
         }
+        if ($PhysicalWalkPose) {
+            Write-Host 'Physical walking pose candidate ready with focused host validation. Start SteamVR and CoJ manually.'
+            Write-Host 'Walk forward, backward and sideways, stop, reverse, then use the stick and crouch. Close normally and run finish.'
+        }
         if ($MenuPresentationCheck) {
             Write-Host 'Focused menu presentation candidate: native 2804x2860; independent bank off; original video restored by finish.'
             Write-Host 'Only the existing visible global MenuMain receives the aspect-preserving reference rectangle; output allocations remain source-owned.'
@@ -536,6 +570,9 @@ switch ($Action) {
         if ($SchofieldMotion) {
             Write-Host "Schofield base/A/B motion candidate. With one gun, open with Square and load at the chest or from the hip. With two Schofields, Square selects the nearer revolver, including a full cylinder for unloading. Tilt back to eject spent cases and eligible live rounds, then load at the chest. Close with a down-forward wrist gesture or Square. Rear cylinder live/spent markers and ejection visuals need headset checks. Empty triggers click once per fresh press."
         }
+        if ($RevolverFlourish) {
+            Write-Host 'Revolver flourish on Sense: rest your thumb on Circle (right) or Square (left) without clicking. With a supported revolver drawn and idle, briefly settle the wrist, then flick up or down for one turn in that direction. Settle again to repeat. A click keeps the normal button action.'
+        }
         if ($DynamiteMotion) {
             Write-Host "Dynamite motion is enabled. With the stick in the right hand and the other hand empty, start in front, draw back, briefly pause and swing forward. The normal trigger is also available."
         }
@@ -551,7 +588,6 @@ switch ($Action) {
         Write-Host "Sense tutorial: Cross dismisses a blocking hint; release, then Circle requests Z/alternate fire in gameplay. R3 is Focus/zoom. Ray concentration needs both pistols holstered and native readiness/cooldown: with both drawn, Triangle + right wheel sector/release hides right pistol; center, Triangle + left/release hides left pistol. Let both animations finish, then freshly press L2/R2. Down/Hands is fists, not empty hands."
         Write-Host "VR labels follow startup Game.ini Locale En/Es; unknown settings use English. Native copied text keeps its own localization. Blocking native tutorial images still contain PC keys. Source UTF-8 and UTF-16 accent preservation are host-tested; wording and visor fit join the combined session."
         Write-Host "Gameplay HUD: native text and visible cached wrist data include health/ammo, posture/shadow and optional concentration/countdown/horse indicators. Concentration state glyphs and paired horse health/fatigue meters are host-tested; check them only when naturally available in the combined session. Fatigue is not remaining stamina. Full native graphical HUD capture remains pending."
-        Write-Host "The previously inspected NoLogos argument did not bypass the intro videos in physical testing, so it is no longer part of the VR test procedure."
         if ($StartupOnly) {
             Write-Host "Startup-only run: confirm videos and the main menu appear, then close normally. Native stereo/GPU transport are outside this profile; controller menu usability needs operator observations."
         } elseif ($BodyIkAtStart) {
@@ -562,7 +598,7 @@ switch ($Action) {
             }
             Write-Host "Body IK is already enabled, so no Alt+Tab or terminal toggle is required while the game is running."
             Write-Host "Keep the accepted locomotion baseline and Steam recording off; finish retains GPU transport, frame-age, cadence and producer/consumer wait telemetry."
-            Write-Host "Independent native hands retain torso/legs at native proportions; no T-pose calibration is needed. Physical crouch, ordinary firing and body following keep their earlier scoped acceptance. Leg animation during physical walking/turning is still planned, not a missing acceptance test."
+            Write-Host "Independent native hands retain torso and legs at native proportions. Physical crouch, ordinary firing and body following retain their scoped acceptance. Physical-walk overlay enabled: $($PhysicalWalkPose.IsPresent). Physical-turn animation is planned."
             if ($ManualReload) {
                 Write-Host "In an admitted manual session, verify both hands/weapon follow the controllers through preparation, waiting and coherent closing, with connected arms still hidden. Exercised loading-port visibility is accepted; precise cartridge contact and broader interruption recovery remain unproven. Unsupported native animations retain their existing presentation."
             }

@@ -134,14 +134,25 @@ try {
         -not $Control.vrGameplayInputEnabled) {
         throw "Readback-off control changed an unrelated diagnostic subsystem."
     }
-    foreach($Mode in @('vr-full','vr-input-off','vr-readback-off','vr-single-eye','off')) {
+    $WalkProfile = Join-Path $TestDirectory 'walk-profile-fixture.bin'
+    [IO.File]::WriteAllBytes($WalkProfile, [byte[]]@(1,2,3))
+    & (Join-Path $SourceDirectory "tools/set_movement_diagnostic.ps1") `
+        -GameDirectory $TestDirectory -Mode vr-physical-walk-pose -PhysicalWalkProfile $WalkProfile | Out-Null
+    $Control = Get-Content -LiteralPath (Join-Path $TestDirectory "cojvr-camera-control.json") -Raw | ConvertFrom-Json
+    if ($Control.movementTracePhase -ne 'vr-physical-walk-pose' -or
+        $Control.physicalWalkProfilePath -ne $WalkProfile.Replace('\','/') -or
+        -not $Control.secondEyeRenderEnabled -or -not $Control.vrGameplayInputEnabled) {
+        throw "Physical-walk control did not select the local profile and stereo input path."
+    }
+    foreach($Mode in @('vr-full','vr-input-off','vr-readback-off','vr-single-eye','vr-physical-walk','off')) {
         & (Join-Path $SourceDirectory "tools/set_movement_diagnostic.ps1") `
             -GameDirectory $TestDirectory -Mode $Mode | Out-Null
         $Control = Get-Content -LiteralPath (Join-Path $TestDirectory "cojvr-camera-control.json") `
             -Raw | ConvertFrom-Json
         if(-not $Control.renderResourceProbeEnabled -or $Control.frameLumaProbeEnabled -ne $false -or
             $Control.independentEyeResolution -ne 'off' -or -not $Control.manualReloadInstalled -or
-            -not $Control.independentHandsEnabled -or $Control.futureDiagnostic.keep -ne 'unchanged') {
+            -not $Control.independentHandsEnabled -or $Control.futureDiagnostic.keep -ne 'unchanged' -or
+            $Control.physicalWalkProfilePath -ne '') {
             throw "Movement diagnostic $Mode lost unrelated startup/reload/hand settings or future fields."
         }
     }

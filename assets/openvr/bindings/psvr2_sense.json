@@ -181,6 +181,9 @@
           "inputs": {
             "click": {
               "output": "/actions/gameplay/in/reload"
+            },
+            "touch": {
+              "output": "/actions/gameplay/in/flourish_touch_left"
             }
           },
           "mode": "button",
@@ -208,6 +211,9 @@
           "inputs": {
             "click": {
               "output": "/actions/gameplay/in/alternate_fire"
+            },
+            "touch": {
+              "output": "/actions/gameplay/in/flourish_touch_right"
             }
           },
           "mode": "button",

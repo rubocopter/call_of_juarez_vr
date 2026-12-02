@@ -35,6 +35,13 @@ struct FrameLumaOutputRoute {
     FrameLumaOutputResult submit = FrameLumaOutputResult::unobserved;
     FrameLumaSubmitRejection submit_rejection = FrameLumaSubmitRejection::none;
     bool natural_complete = false;
+
+    [[nodiscard]] bool PairAccepted() const noexcept {
+        using Result = FrameLumaOutputResult;
+        return submit == Result::accepted && eyes[0].wrapper_complete &&
+            eyes[1].wrapper_complete && eyes[0].capture == Result::accepted &&
+            eyes[1].capture == Result::accepted;
+    }
 };
 
 // Caller serializes these value-only observations. A Present consumes the
@@ -44,6 +51,11 @@ public:
     static constexpr unsigned limit_per_outcome = 32;
 
     void Discard() noexcept { pending_ = {}; open_eye_ = -1; }
+
+    void Reset() noexcept {
+        Discard();
+        presented_ = {};
+    }
 
     void Begin(FrameLumaOutputContext context, std::uint64_t pose) noexcept {
         Discard();
@@ -109,17 +121,43 @@ public:
         using Result = FrameLumaOutputResult;
         const bool rejected = row.submit == Result::rejected ||
             row.eyes[0].capture == Result::rejected || row.eyes[1].capture == Result::rejected;
-        const bool accepted = row.submit == Result::accepted &&
-            row.eyes[0].wrapper_complete && row.eyes[1].wrapper_complete &&
-            row.eyes[0].capture == Result::accepted &&
-            row.eyes[1].capture == Result::accepted;
+        const bool accepted = row.PairAccepted();
         const auto outcome = rejected ? 1U : accepted ? 0U : 2U;
         if (logged_[outcome] == limit_per_outcome) return {};
         ++logged_[outcome];
         return row;
     }
 
+    // Register only after logging the device Present return. The later
+    // producer collection can tag the exact accepted pair at most once.
+    void RememberPresented(const FrameLumaOutputRoute& row, std::uint64_t sequence) noexcept {
+        if (!sequence || !row.PairAccepted()) return;
+        for (auto& entry : presented_) {
+            if (entry.sequence) continue;
+            entry = {row.context.device, row.context.generation, row.frame, row.pose, sequence};
+            return;
+        }
+    }
+
+    [[nodiscard]] std::uint64_t TakePresented(std::uintptr_t device, std::uint64_t generation,
+                                             std::uint64_t frame, std::uint64_t pose) noexcept {
+        std::uint64_t sequence = 0;
+        bool ambiguous = false;
+        for (auto& entry : presented_) {
+            if (!entry.sequence || entry.device != device || entry.generation != generation ||
+                entry.frame != frame || entry.pose != pose) continue;
+            ambiguous |= sequence != 0;
+            sequence = entry.sequence;
+            entry = {};
+        }
+        return ambiguous ? 0 : sequence;
+    }
+
 private:
+    struct Presented {
+        std::uintptr_t device = 0;
+        std::uint64_t generation = 0, frame = 0, pose = 0, sequence = 0;
+    };
     bool Matches(std::uint32_t thread, std::uint64_t frame) const noexcept {
         return open_eye_ < 0 && !pending_.natural_complete && frame &&
             pending_.frame == frame && pending_.context.thread == thread;
@@ -127,10 +165,12 @@ private:
     FrameLumaOutputRoute pending_{};
     int open_eye_ = -1;
     std::array<unsigned, 3> logged_{};
+    std::array<Presented, limit_per_outcome> presented_{};
 };
 
 struct FrameLumaSample {
     std::uint64_t sequence = 0, generation = 0, pose_sequence = 0, timestamp_ns = 0;
+    std::uint64_t route_present_sequence = 0;
     std::uintptr_t source = 0, device = 0;
     std::uint32_t source_width = 0, source_height = 0;
     D3DFORMAT source_format = D3DFMT_UNKNOWN;
@@ -221,6 +261,19 @@ public:
         slot.sample.queue_ms = ElapsedMs(started);
         ++count_; ++queued; last_result = S_OK;
         return true;
+    }
+
+    // An observed Present can retain an already queued sample. This adds no
+    // GPU work and the mark is retired with the private readback slot.
+    void MarkOutputRoute(const FrameLumaOutputContext& context, std::uint64_t sequence,
+                         std::uint64_t pose_sequence, std::uint64_t present_sequence) noexcept {
+        for (std::size_t offset = 0; offset < count_; ++offset) {
+            auto& sample = slots_[(head_ + offset) % slots_.size()].sample;
+            if (sample.device == context.device && sample.generation == context.generation &&
+                sample.sequence == sequence && sample.pose_sequence == pose_sequence &&
+                !sample.route_present_sequence)
+                sample.route_present_sequence = present_sequence;
+        }
     }
 
     // Outside BeginScene, at the next natural frame boundary. Exactly one
