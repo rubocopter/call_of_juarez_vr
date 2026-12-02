@@ -43,7 +43,7 @@ The playable core is already in place. In exercised PS VR2 scenes it includes:
 - **Interactions and presentation:** controller-driven menus, equipment wheel, HUD and subtitles, environmental interactions, native story sequences, and VR-specific options.
 - **Manual firearm loading:** physical ammunition gestures with native ammo accounting. Individual revolver, base Schofield clip and Winchester operations have **limited, scene-specific** positive feedback; the wider weapon roster remains experimental.
 
-The **development source** adds 16 exact manual firearm profiles, provisional insertion guides, movie and hand recovery, restored desktop output, and diagnostics for per-eye color, depth and optics. NVIDIA NGX runs DLAA and DLSS Quality on recorded game inputs in the lab. **The game presents native stereo.** Current physical checks and their results are in [Validation](docs/VALIDATION.md#current-state).
+The **development source** includes 16 exact manual firearm profiles, provisional insertion guides, movie and hand recovery, and diagnostics for per-eye color, depth and optics. Headset feedback on the experimental physical-walking pose led to disabling it in the current development candidate. The optional Sense revolver flourish uses button touch and a directional wrist flick, with scoped headset acceptance. The playable renderer presents native stereo. [Current technical state and physical checks](docs/VALIDATION.md#current-state).
 
 ## Install
 
