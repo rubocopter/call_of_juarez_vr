@@ -14,6 +14,11 @@
 </p>
 
 <p align="center">
+  Created and maintained by <a href="https://github.com/rubocopter"><strong>rubocopter (Onitaku)</strong></a>.
+  <br><a href="https://github.com/rubocopter/call_of_juarez_vr">Original project repository</a>
+</p>
+
+<p align="center">
   <strong>Step into the Wild West.</strong><br>
   The original <em>Call of Juarez (2006)</em>, rebuilt for stereoscopic VR,<br>
   tracked hands, physical combat and motion-controller interaction.
@@ -86,6 +91,14 @@ v1.0.0 concludes feature development. Future patches are reserved for reproducib
 Diagnostics are local and shared only if you choose to attach a report. Review logs and remove personal information before sharing.
 
 [Documentation index](docs/README.md) · [Architecture](docs/ARCHITECTURE.md) · [Validation](docs/VALIDATION.md) · [Roadmap](docs/ROADMAP.md) · [Release history](release/RELEASE_NOTES.md) · [Contributing / agent workflow](AGENTS.md)
+
+## Credits and licensing
+
+**Original VR mod:** rubocopter (Onitaku), project direction, development and campaign testing, with AI-assisted development using OpenAI Codex. Thanks to community testers for compatibility feedback.
+
+Third-party contributions include Valve OpenVR and CC0 cartridge artwork by loafbrr_1 and Pichuliru. Full provenance, dependency credits and license terms are recorded in [third-party notices](release/THIRD_PARTY_NOTICES.txt) and [copyright and reuse](COPYRIGHT_AND_REUSE.md).
+
+Forks and redistribution are welcome under the applicable licenses. Preserve required copyright and license notices, identify modifications, and comply with corresponding-source obligations. Please distinguish unofficial modified builds from the original project and link back to this repository.
 
 ## Disclaimer
 
