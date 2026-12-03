@@ -1,6 +1,9 @@
 Call of Juarez VR 1.0.0 - Windows player package
 Windows 10/11 x64, D3D9/OpenVR
 
+Created and maintained by rubocopter (Onitaku).
+Original project and releases: https://github.com/rubocopter/call_of_juarez_vr
+
 The maintainer completed the original Steam campaign from start to finish using
 PS VR2 with Sense controllers through SteamVR. This is the campaign-tested
 configuration. The exact GOG build and the other shipped controller profiles
