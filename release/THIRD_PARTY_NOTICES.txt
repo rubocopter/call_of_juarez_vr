@@ -53,4 +53,7 @@ in dependencies.lock.json. Dependency updates require an explicit reviewed lock
 change. Player installation performs no dependency downloads.
 
 Development assistance
-Development of Call of Juarez VR was assisted by OpenAI Codex.
+Original VR mod: rubocopter (Onitaku), project direction, development and
+campaign testing, with AI-assisted development using OpenAI Codex.
+Thanks to community testers for compatibility feedback.
+Original project: https://github.com/rubocopter/call_of_juarez_vr
