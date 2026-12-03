@@ -1,12 +1,20 @@
 # Copyright, licensing and provenance
 
-Copyright © 2026 rubocopter (original contributions only).
+Copyright © 2026 rubocopter (Onitaku), original contributions only.
+
+Original project and canonical release repository: https://github.com/rubocopter/call_of_juarez_vr.
 
 ## Original Call of Juarez VR code
 
 The original source code, build/test tools, scripts and original technical documentation written for **Call of Juarez VR** are available under the **GNU General Public License, version 3 or (at your option) any later version** (**SPDX: GPL-3.0-or-later**); see [LICENSE](LICENSE).
 
-You may study, modify, distribute and redistribute qualifying derivative code under the GPL's conditions. Distributed modified versions must preserve copyright and license notices, identify changes, and make available the corresponding source under the required GPL terms. A modified build must not imply endorsement or original authorship by this project. Attribution is an obligation of license compliance, not a discretionary courtesy.
+You may study, modify, distribute and redistribute qualifying derivative code under the GPL's conditions. Distributed modified versions must preserve copyright and license notices, identify changes, and make available the corresponding source under the required GPL terms. Preservation of applicable copyright and license notices is a license obligation. GPLv3 sections 4–6 govern distribution of source and object code, including notices of modification and corresponding-source requirements where applicable.
+
+## Project identity and attribution
+
+The original VR mod was created, directed, developed and campaign-tested by rubocopter (Onitaku), with AI-assisted development using OpenAI Codex. Third-party work retains its own attribution and terms.
+
+Please identify forks and modified builds as such, link to the original repository, and avoid implying endorsement or misrepresenting the origin of the original work. These requests do not impose additional restrictions on rights granted by the GPL. No permission to use third-party trademarks is implied.
 
 This license applies only to material whose copyright the project's contributor(s) control. It does **not** relicense third-party work.
 
@@ -27,7 +35,7 @@ Repository publication does not transfer copyright or trademark rights, and the 
 
 ## Binary releases and source availability
 
-New release packages generated from GPL-licensed source must include the project license and exact source revision, plus existing third-party notices. The builder now includes `LICENSE`, this notice, and `SOURCE_COMMIT.txt` in the player ZIP. The commit's corresponding source is available from:
+The official project packaging policy is to include the project license and exact source revision, plus applicable third-party notices. Redistributors may use any corresponding-source distribution method permitted by the GPL, subject to its conditions. The builder now includes `LICENSE`, this notice, and `SOURCE_COMMIT.txt` in the player ZIP. The commit's corresponding source is available from:
 
 `https://github.com/rubocopter/call_of_juarez_vr/tree/<source-commit>`
 
